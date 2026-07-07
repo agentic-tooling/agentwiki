@@ -2,8 +2,7 @@
 _/
 
 # Assistant context files
-# Keep root AGENTS.md tracked for Codex project guidance.
-!AGENTS.md
+AGENTS.md
 CLAUDE.md
 .claude/
 .codex/
