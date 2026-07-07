@@ -52,8 +52,16 @@ func QuickstartMarkdown(idx index.Loaded) string {
 	if len(idx.Symbols) == 0 {
 		b.WriteString("- No symbols were indexed.\n")
 	} else {
-		for _, symbol := range takeSymbols(idx.Symbols, 12) {
-			fmt.Fprintf(&b, "- `%s:%d-%d` - `%s` %s\n", symbol.File, symbol.StartLine, symbol.EndLine, symbol.Name, symbol.Kind)
+		selected, eligible := selectKeySymbols(idx, 12)
+		if len(selected) == 0 {
+			b.WriteString("- No non-test symbols were indexed.\n")
+		} else {
+			for _, symbol := range selected {
+				fmt.Fprintf(&b, "- `%s:%d-%d` - `%s` %s\n", symbol.File, symbol.StartLine, symbol.EndLine, symbol.Name, symbol.Kind)
+			}
+			if eligible > 12 {
+				fmt.Fprintf(&b, "- %d more symbols omitted from this view.\n", eligible-12)
+			}
 		}
 	}
 	b.WriteString("\n")
@@ -136,7 +144,12 @@ func writeSymbols(b *strings.Builder, idx index.Loaded, limit int) {
 		b.WriteString("- No symbols were indexed.\n\n")
 		return
 	}
-	for _, symbol := range takeSymbols(idx.Symbols, limit) {
+	selected, eligible := selectKeySymbols(idx, limit)
+	if len(selected) == 0 {
+		b.WriteString("- No non-test symbols were indexed.\n\n")
+		return
+	}
+	for _, symbol := range selected {
 		parent := ""
 		if symbol.Parent != "" {
 			parent = fmt.Sprintf(" parent `%s`", symbol.Parent)
@@ -146,6 +159,9 @@ func writeSymbols(b *strings.Builder, idx index.Loaded, limit int) {
 			confidence = fmt.Sprintf(" confidence `%s`", symbol.Confidence)
 		}
 		fmt.Fprintf(b, "- `%s:%d-%d` - `%s` %s%s%s\n", symbol.File, symbol.StartLine, symbol.EndLine, symbol.Name, symbol.Kind, parent, confidence)
+	}
+	if eligible > limit {
+		fmt.Fprintf(b, "- %d more symbols omitted from this view.\n", eligible-limit)
 	}
 	b.WriteString("\n")
 }
@@ -228,11 +244,107 @@ func entrypointFiles(files []index.FileRecord) []index.FileRecord {
 	return entrypoints
 }
 
-func takeSymbols(symbols []index.SymbolRecord, limit int) []index.SymbolRecord {
-	if len(symbols) <= limit {
-		return symbols
+// selectKeySymbols filters out symbols that live in test files, then chooses up
+// to limit "key" symbols using a deterministic, stable order. It returns the
+// selected symbols along with the total number of eligible (non-test) symbols so
+// callers can report how many were omitted.
+//
+// Selection round-robins across package directories so every package surfaces
+// rather than only the alphabetically-first ones, and within each directory it
+// prefers exported, top-level symbols ahead of unexported helpers. All ordering
+// is total and deterministic (ties broken by file, start line, then name).
+//
+// Grouping uses the full package directory (path.Dir) rather than topDir: in
+// this repo every package lives under internal/, which topDir collapses into a
+// single bucket, so topDir grouping would leave whole packages absent.
+func selectKeySymbols(idx index.Loaded, limit int) ([]index.SymbolRecord, int) {
+	testPaths := testFilePaths(idx.Files)
+
+	groups := map[string][]index.SymbolRecord{}
+	eligible := 0
+	for _, symbol := range idx.Symbols {
+		if testPaths[symbol.File] {
+			continue
+		}
+		eligible++
+		dir := path.Dir(symbol.File)
+		groups[dir] = append(groups[dir], symbol)
 	}
-	return symbols[:limit]
+
+	dirs := make([]string, 0, len(groups))
+	for dir := range groups {
+		dirs = append(dirs, dir)
+		sort.Slice(groups[dir], func(i, j int) bool {
+			return lessKeySymbol(groups[dir][i], groups[dir][j])
+		})
+	}
+	sort.Strings(dirs)
+
+	if limit < 0 {
+		limit = 0
+	}
+	selected := make([]index.SymbolRecord, 0, min(limit, eligible))
+	offsets := make(map[string]int, len(dirs))
+	for len(selected) < limit {
+		progressed := false
+		for _, dir := range dirs {
+			if len(selected) >= limit {
+				break
+			}
+			offset := offsets[dir]
+			if offset >= len(groups[dir]) {
+				continue
+			}
+			selected = append(selected, groups[dir][offset])
+			offsets[dir] = offset + 1
+			progressed = true
+		}
+		if !progressed {
+			break
+		}
+	}
+	return selected, eligible
+}
+
+// testFilePaths returns the set of index file paths whose kind is test. It is
+// only used for lookups, never ranged, so its map construction stays
+// deterministic-safe.
+func testFilePaths(files []index.FileRecord) map[string]bool {
+	paths := make(map[string]bool)
+	for _, file := range files {
+		if file.Kind == index.FileKindTest {
+			paths[file.Path] = true
+		}
+	}
+	return paths
+}
+
+// symbolRank tiers symbols so exported, top-level declarations sort ahead of
+// unexported helpers. Lower is more important.
+func symbolRank(symbol index.SymbolRecord) int {
+	switch {
+	case symbol.Exported && symbol.Parent == "":
+		return 0
+	case symbol.Exported:
+		return 1
+	case symbol.Parent == "":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func lessKeySymbol(a, b index.SymbolRecord) bool {
+	if ra, rb := symbolRank(a), symbolRank(b); ra != rb {
+		return ra < rb
+	}
+	if a.File != b.File {
+		return a.File < b.File
+	}
+	if a.StartLine != b.StartLine {
+		return a.StartLine < b.StartLine
+	}
+	return a.Name < b.Name
 }
 
 func topDir(filePath string) string {

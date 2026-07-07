@@ -74,6 +74,10 @@ func readJSONL(path string, target any) error {
 
 	var rows []json.RawMessage
 	scanner := bufio.NewScanner(file)
+	// Raise the line cap above bufio.Scanner's 64KB default: a single JSONL
+	// record (e.g. a SymbolRecord with an uncapped Signature slice from a
+	// minified/bundled source line) can legitimately exceed it.
+	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {

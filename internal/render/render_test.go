@@ -1,6 +1,7 @@
 package render
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/agentic-tooling/personalwiki/internal/index"
@@ -93,6 +94,97 @@ func TestSymbolTSVGolden(t *testing.T) {
 	want := "name\tkind\tfile\tstart\tend\nmain\tfunc\tmain.go\t3\t5\ncreateRouter\tfunc\tsrc/routes.ts\t4\t8\n"
 	if got != want {
 		t.Fatalf("SymbolTSV() = %q, want %q", got, want)
+	}
+}
+
+func TestSelectKeySymbols_ExcludesTestFilesAndRoundRobinsPackages(t *testing.T) {
+	idx := multiPackageIndex()
+
+	selected, eligible := selectKeySymbols(idx, 3)
+
+	if eligible != 4 {
+		t.Fatalf("eligible count = %d, want 4 (test-file symbols excluded)", eligible)
+	}
+	if len(selected) != 3 {
+		t.Fatalf("selected %d symbols, want 3", len(selected))
+	}
+
+	names := make([]string, len(selected))
+	dirs := map[string]bool{}
+	for i, symbol := range selected {
+		names[i] = symbol.Name
+		if strings.HasSuffix(symbol.File, "_test.go") {
+			t.Fatalf("selected a test-file symbol %q from %s", symbol.Name, symbol.File)
+		}
+		dirs[symbol.File] = true
+	}
+	// Round-robin over packages: exactly one exported symbol from each of the
+	// three source packages, unexported helper a2 pushed past the limit.
+	if got, want := strings.Join(names, ","), "A1,B1,C1"; got != want {
+		t.Fatalf("selected names = %q, want %q", got, want)
+	}
+	if len(dirs) != 3 {
+		t.Fatalf("selected symbols span %d packages, want 3", len(dirs))
+	}
+}
+
+func TestWriteSymbols_EmitsOmittedNoteAndExcludesTests(t *testing.T) {
+	var b strings.Builder
+	writeSymbols(&b, multiPackageIndex(), 3)
+	got := b.String()
+
+	for _, want := range []string{
+		"`internal/a/a.go",
+		"`internal/b/b.go",
+		"`internal/c/c.go",
+		"- 1 more symbols omitted from this view.\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("writeSymbols output missing %q\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "a_test.go") {
+		t.Fatalf("writeSymbols leaked a test-file symbol\n%s", got)
+	}
+}
+
+func TestWriteSymbols_EmptyIndex(t *testing.T) {
+	var b strings.Builder
+	writeSymbols(&b, index.Loaded{}, 40)
+	if got := b.String(); !strings.Contains(got, "No symbols were indexed.") {
+		t.Fatalf("writeSymbols on empty index = %q", got)
+	}
+}
+
+func TestWriteSymbols_AllTestSymbols(t *testing.T) {
+	idx := index.Loaded{
+		Files:   []index.FileRecord{{Path: "internal/a/a_test.go", Kind: index.FileKindTest}},
+		Symbols: []index.SymbolRecord{{Name: "TestA", Kind: "func", File: "internal/a/a_test.go", StartLine: 1, EndLine: 2, Exported: true}},
+	}
+	var b strings.Builder
+	writeSymbols(&b, idx, 40)
+	if got := b.String(); !strings.Contains(got, "No non-test symbols were indexed.") {
+		t.Fatalf("writeSymbols with only test symbols = %q", got)
+	}
+}
+
+// multiPackageIndex has 4 eligible symbols across 3 source packages plus a
+// test-file symbol that must be excluded from Key Symbols selection.
+func multiPackageIndex() index.Loaded {
+	return index.Loaded{
+		Files: []index.FileRecord{
+			{Path: "internal/a/a.go", Kind: index.FileKindSource, Language: "go"},
+			{Path: "internal/a/a_test.go", Kind: index.FileKindTest, Language: "go"},
+			{Path: "internal/b/b.go", Kind: index.FileKindSource, Language: "go"},
+			{Path: "internal/c/c.go", Kind: index.FileKindSource, Language: "go"},
+		},
+		Symbols: []index.SymbolRecord{
+			{Name: "A1", Kind: "func", File: "internal/a/a.go", StartLine: 3, EndLine: 5, Exported: true},
+			{Name: "a2", Kind: "func", File: "internal/a/a.go", StartLine: 7, EndLine: 9},
+			{Name: "TestA", Kind: "func", File: "internal/a/a_test.go", StartLine: 3, EndLine: 6, Exported: true},
+			{Name: "B1", Kind: "func", File: "internal/b/b.go", StartLine: 3, EndLine: 5, Exported: true},
+			{Name: "C1", Kind: "func", File: "internal/c/c.go", StartLine: 3, EndLine: 5, Exported: true},
+		},
 	}
 }
 
