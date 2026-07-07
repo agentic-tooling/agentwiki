@@ -1,0 +1,120 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/agentic-tooling/personalwiki/internal/config"
+	"github.com/agentic-tooling/personalwiki/internal/repo"
+)
+
+const usage = `personalwiki init      [--wiki-dir DIR] [--harness NAME] [--no-agent-files] [--force]
+personalwiki scan      [--json] [--changed-only] [--language LANG]
+personalwiki generate  [--harness claude|codex|opencode|none] [--dry-run] [--no-scan]
+personalwiki verify    [--strict] [--json]
+`
+
+// Run executes the CLI and returns a process exit code.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+
+	switch args[0] {
+	case "init":
+		return runInit(ctx, args[1:], stdout, stderr)
+	case "scan":
+		return runScan(args[1:], stdout, stderr)
+	case "generate":
+		return runGenerate(args[1:], stdout, stderr)
+	case "verify":
+		return runVerify(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage)
+		return 2
+	}
+}
+
+func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	wikiDir := fs.String("wiki-dir", ".personalwiki", "directory for PersonalWiki artifacts")
+	harness := fs.String("harness", "none", "default generation harness")
+	noAgentFiles := fs.Bool("no-agent-files", false, "skip assistant instruction block management")
+	force := fs.Bool("force", false, "overwrite existing config")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	root, err := repo.FindRootFrom(".", os.Getwd)
+	if err != nil {
+		fmt.Fprintf(stderr, "init: %v\n", err)
+		return 1
+	}
+
+	cfg := config.Default()
+	cfg.WikiDir = *wikiDir
+	cfg.Harness = *harness
+	cfg.NoAgentFiles = *noAgentFiles
+
+	if err := config.Init(ctx, root, cfg, config.InitOptions{Force: *force}); err != nil {
+		fmt.Fprintf(stderr, "init: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "wrote %s/config.yaml\nnext: personalwiki scan\n", *wikiDir)
+	return 0
+}
+
+func runScan(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	jsonOut := fs.Bool("json", false, "print machine-readable status")
+	changedOnly := fs.Bool("changed-only", false, "scan only changed files")
+	language := fs.String("language", "", "limit scan to a language")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *jsonOut {
+		fmt.Fprintf(stdout, "{\"command\":\"scan\",\"changed_only\":%t,\"language\":%q,\"status\":\"stub\"}\n", *changedOnly, *language)
+		return 0
+	}
+	fmt.Fprintln(stdout, "scan: stub")
+	return 0
+}
+
+func runGenerate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	harness := fs.String("harness", "none", "generation harness")
+	dryRun := fs.Bool("dry-run", false, "print planned writes without writing")
+	noScan := fs.Bool("no-scan", false, "skip scan before generation")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	fmt.Fprintf(stdout, "generate: stub harness=%s dry_run=%t no_scan=%t\n", *harness, *dryRun, *noScan)
+	return 0
+}
+
+func runVerify(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	strict := fs.Bool("strict", false, "exit non-zero when errors are present")
+	jsonOut := fs.Bool("json", false, "print machine-readable report")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *jsonOut {
+		fmt.Fprintf(stdout, "{\"command\":\"verify\",\"strict\":%t,\"status\":\"stub\"}\n", *strict)
+		return 0
+	}
+	fmt.Fprintf(stdout, "verify: stub strict=%t\n", *strict)
+	return 0
+}
