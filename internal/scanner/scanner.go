@@ -12,6 +12,7 @@ import (
 	"github.com/agentic-tooling/personalwiki/internal/fswalk"
 	gitevidence "github.com/agentic-tooling/personalwiki/internal/git"
 	"github.com/agentic-tooling/personalwiki/internal/index"
+	sourceindex "github.com/agentic-tooling/personalwiki/internal/treesitter"
 )
 
 type Options struct {
@@ -57,12 +58,17 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	if gitErr != nil {
 		walk.Errors = append(walk.Errors, index.IndexError{Stage: "git", Detail: gitErr.Error()})
 	}
+	source := sourceindex.ParseFiles(ctx, sourceindex.Options{Root: opts.Root}, walk.Files)
+	walk.Errors = append(walk.Errors, source.Errors...)
 	baseDir := filepath.Join(opts.Root, filepath.FromSlash(cfg.WikiDir))
 	state, err := index.WriteSnapshot(baseDir, index.Snapshot{
 		Repo:      index.RepoInfo{Root: "."},
 		Git:       gitInfo,
 		Languages: walk.Languages,
 		Files:     walk.Files,
+		Symbols:   source.Symbols,
+		Imports:   source.Imports,
+		Routes:    source.Routes,
 		Configs:   walk.Configs,
 		Errors:    walk.Errors,
 	}, time.Now().UTC())

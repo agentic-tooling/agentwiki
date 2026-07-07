@@ -1,6 +1,6 @@
 # PersonalWiki
 
-A single static Go binary that builds a deterministic, inspectable index of a
+A local-first Go CLI that builds a deterministic, inspectable index of a
 repository (filesystem + git + tree-sitter), optionally generates an
 evidence-backed Markdown wiki using a coding-agent CLI you already have installed
 (Claude Code, Codex, OpenCode — no API key), and verifies that every claim in the
@@ -15,6 +15,18 @@ personalwiki generate --harness none   # wiki from the index, no LLM
 personalwiki generate --harness claude  # also: codex, opencode
 personalwiki verify --strict           # every citation must resolve to real source
 ```
+
+## Building
+
+Requires Go and a C toolchain (the tree-sitter grammars are compiled C, so cgo
+is used). Build with cgo enabled:
+
+```
+CGO_ENABLED=1 go build ./...
+```
+
+Cross-compilation therefore needs a matching cross C toolchain (e.g. a musl or
+mingw-w64 cross-compiler) rather than a pure-Go `GOOS`/`GOARCH` switch.
 
 ## Status
 
