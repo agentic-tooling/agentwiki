@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/agentic-tooling/personalwiki/internal/config"
 	"github.com/agentic-tooling/personalwiki/internal/repo"
+	"github.com/agentic-tooling/personalwiki/internal/scanner"
 )
 
 const usage = `personalwiki init      [--wiki-dir DIR] [--harness NAME] [--no-agent-files] [--force]
@@ -28,7 +30,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "init":
 		return runInit(ctx, args[1:], stdout, stderr)
 	case "scan":
-		return runScan(args[1:], stdout, stderr)
+		return runScan(ctx, args[1:], stdout, stderr)
 	case "generate":
 		return runGenerate(args[1:], stdout, stderr)
 	case "verify":
@@ -73,7 +75,7 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runScan(args []string, stdout, stderr io.Writer) int {
+func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "print machine-readable status")
@@ -82,11 +84,37 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if *changedOnly {
+		fmt.Fprintln(stderr, "scan: --changed-only is not implemented yet")
+		return 2
+	}
+	if *language != "" {
+		fmt.Fprintln(stderr, "scan: --language is not implemented yet")
+		return 2
+	}
+	root, err := repo.FindRootFrom(".", os.Getwd)
+	if err != nil {
+		fmt.Fprintf(stderr, "scan: %v\n", err)
+		return 1
+	}
+	cfg := config.Default()
+	configPath := filepath.Join(root, filepath.FromSlash(cfg.WikiDir), "config.yaml")
+	if loaded, err := config.Load(configPath); err == nil {
+		cfg = loaded
+	} else if !os.IsNotExist(err) {
+		fmt.Fprintf(stderr, "scan: %v\n", err)
+		return 1
+	}
+	result, err := scanner.Run(ctx, scanner.Options{Root: root, Config: cfg})
+	if err != nil {
+		fmt.Fprintf(stderr, "scan: %v\n", err)
+		return 1
+	}
 	if *jsonOut {
-		fmt.Fprintf(stdout, "{\"command\":\"scan\",\"changed_only\":%t,\"language\":%q,\"status\":\"stub\"}\n", *changedOnly, *language)
+		fmt.Fprintf(stdout, "{\"command\":\"scan\",\"files\":%d,\"errors\":%d,\"index_hash\":%q}\n", result.FileCount, result.ErrorCount, result.State.IndexHash)
 		return 0
 	}
-	fmt.Fprintln(stdout, "scan: stub")
+	fmt.Fprintf(stdout, "scan: indexed %d files, %d errors\n", result.FileCount, result.ErrorCount)
 	return 0
 }
 
