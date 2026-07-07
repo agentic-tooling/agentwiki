@@ -102,6 +102,10 @@ func WriteSnapshot(baseDir string, snapshot Snapshot) (State, error) {
 	}
 
 	sortFileRecords(snapshot.Files)
+	sortSymbolRecords(snapshot.Symbols)
+	sortImportRecords(snapshot.Imports)
+	sortRouteRecords(snapshot.Routes)
+	sortConfigRecords(snapshot.Configs)
 	sort.Slice(snapshot.Errors, func(i, j int) bool {
 		if snapshot.Errors[i].File != snapshot.Errors[j].File {
 			return snapshot.Errors[i].File < snapshot.Errors[j].File
@@ -157,6 +161,51 @@ func WriteSnapshot(baseDir string, snapshot Snapshot) (State, error) {
 }
 
 func sortFileRecords(records []FileRecord) {
+	sort.Slice(records, func(i, j int) bool {
+		return records[i].Path < records[j].Path
+	})
+}
+
+func sortSymbolRecords(records []SymbolRecord) {
+	sort.Slice(records, func(i, j int) bool {
+		if records[i].File != records[j].File {
+			return records[i].File < records[j].File
+		}
+		if records[i].StartLine != records[j].StartLine {
+			return records[i].StartLine < records[j].StartLine
+		}
+		return records[i].Name < records[j].Name
+	})
+}
+
+func sortImportRecords(records []ImportRecord) {
+	sort.Slice(records, func(i, j int) bool {
+		if records[i].File != records[j].File {
+			return records[i].File < records[j].File
+		}
+		if records[i].Source != records[j].Source {
+			return records[i].Source < records[j].Source
+		}
+		return records[i].Target < records[j].Target
+	})
+}
+
+func sortRouteRecords(records []RouteRecord) {
+	sort.Slice(records, func(i, j int) bool {
+		if records[i].File != records[j].File {
+			return records[i].File < records[j].File
+		}
+		if records[i].StartLine != records[j].StartLine {
+			return records[i].StartLine < records[j].StartLine
+		}
+		if records[i].Method != records[j].Method {
+			return records[i].Method < records[j].Method
+		}
+		return records[i].Path < records[j].Path
+	})
+}
+
+func sortConfigRecords(records []ConfigRecord) {
 	sort.Slice(records, func(i, j int) bool {
 		return records[i].Path < records[j].Path
 	})

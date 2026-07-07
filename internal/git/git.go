@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -16,9 +18,10 @@ type Evidence struct {
 	Changed []string `json:"changed,omitempty"`
 }
 
-func Collect(ctx context.Context, root string) (Evidence, error) {
+func Collect(ctx context.Context, root, wikiDir string) (Evidence, error) {
 	var evidence Evidence
 	var firstErr error
+	wikiDir = strings.TrimSuffix(path.Clean(filepath.ToSlash(wikiDir)), "/")
 	if head, err := runGit(ctx, root, "rev-parse", "HEAD"); err == nil {
 		evidence.Head = strings.TrimSpace(head)
 	} else {
@@ -37,16 +40,35 @@ func Collect(ctx context.Context, root string) (Evidence, error) {
 			if line == "" {
 				continue
 			}
-			evidence.Dirty = true
-			if len(line) > 3 {
-				evidence.Changed = append(evidence.Changed, strings.TrimSpace(line[3:]))
+			if len(line) <= 3 {
+				continue
 			}
+			changed := filepath.ToSlash(strings.TrimSpace(line[3:]))
+			if isExcludedChange(changed, wikiDir) {
+				continue
+			}
+			evidence.Dirty = true
+			evidence.Changed = append(evidence.Changed, changed)
 		}
 		sort.Strings(evidence.Changed)
 	} else if firstErr == nil {
 		firstErr = err
 	}
 	return evidence, firstErr
+}
+
+// isExcludedChange reports whether a git status path should be dropped from
+// git evidence: the tool's own wiki/artifacts dir (with or without a trailing
+// slash, or anything beneath it) and anything under .git/.
+func isExcludedChange(changed, wikiDir string) bool {
+	changed = strings.TrimSuffix(changed, "/")
+	if strings.HasPrefix(changed, ".git/") {
+		return true
+	}
+	if wikiDir == "" {
+		return false
+	}
+	return changed == wikiDir || strings.HasPrefix(changed, wikiDir+"/")
 }
 
 func Ignored(ctx context.Context, root string, paths []string) (map[string]bool, error) {

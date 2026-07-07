@@ -23,6 +23,6 @@ func IsSecretLike(repoPath string) bool {
 	if strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") {
 		return true
 	}
-	lower := strings.ToLower(clean)
-	return strings.Contains(lower, "secret") || strings.Contains(lower, "private")
+	lowerBase := strings.ToLower(base)
+	return strings.Contains(lowerBase, "secret") || strings.Contains(lowerBase, "private")
 }

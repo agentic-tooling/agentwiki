@@ -34,9 +34,11 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	var ignoreErr index.IndexError
 	ignored, err := gitevidence.Ignored(ctx, opts.Root, paths)
 	if err != nil {
-		return Result{}, err
+		ignored = map[string]bool{}
+		ignoreErr = index.IndexError{Stage: "git", Detail: err.Error()}
 	}
 	walk, err := fswalk.Walk(fswalk.Options{
 		Root:     opts.Root,
@@ -47,7 +49,10 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	gitInfo, gitErr := gitevidence.Collect(ctx, opts.Root)
+	if ignoreErr.Stage != "" {
+		walk.Errors = append(walk.Errors, ignoreErr)
+	}
+	gitInfo, gitErr := gitevidence.Collect(ctx, opts.Root, cfg.WikiDir)
 	if gitErr != nil {
 		walk.Errors = append(walk.Errors, index.IndexError{Stage: "git", Detail: gitErr.Error()})
 	}

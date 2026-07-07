@@ -72,6 +72,7 @@ func Walk(opts Options) (Result, error) {
 			record.Kind = index.FileKindSecretLike
 			record.SecretLike = true
 			record.Hash = ""
+			record.Language = ""
 		} else if info.Size() <= opts.Config.MaxFileBytes {
 			hash, err := hashFile(absPath, openFile)
 			if err != nil {
