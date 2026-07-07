@@ -1,9 +1,13 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestWriteAndLoadRoundTrip(t *testing.T) {
@@ -37,5 +41,89 @@ func TestInitDoesNotOverwriteWithoutForce(t *testing.T) {
 	}
 	if err := Init(t.Context(), root, cfg, InitOptions{Force: true}); err != nil {
 		t.Fatalf("Init(force) = %v, want nil", err)
+	}
+}
+
+func TestDefaultConfigIsValidYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := Write(path, Default()); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), `  - "**/*"`) {
+		t.Fatalf("default include glob was not quoted:\n%s", content)
+	}
+
+	var parsed struct {
+		WikiDir      string   `yaml:"wiki_dir"`
+		Harness      string   `yaml:"harness"`
+		NoAgentFiles bool     `yaml:"no_agent_files"`
+		MaxFileBytes int64    `yaml:"max_file_bytes"`
+		Include      []string `yaml:"include"`
+		Exclude      []string `yaml:"exclude"`
+	}
+	if err := yaml.Unmarshal(content, &parsed); err != nil {
+		t.Fatalf("yaml.Unmarshal(default config) = %v\n%s", err, content)
+	}
+	if !reflect.DeepEqual(parsed.Include, []string{"**/*"}) {
+		t.Fatalf("parsed.Include = %#v, want %#v", parsed.Include, []string{"**/*"})
+	}
+}
+
+func TestConfigStringsRoundTripYAMLSensitiveValues(t *testing.T) {
+	values := []string{
+		`C:\xtools`,
+		`a\xb`,
+		`a"b`,
+		`has: colon`,
+		"tab\there",
+		"line\nbreak",
+		"escape\x1bb",
+		"héllo",
+	}
+
+	for _, value := range values {
+		t.Run(value, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			cfg := Default()
+			cfg.WikiDir = value
+			cfg.Harness = value
+			cfg.Include = []string{value}
+			cfg.Exclude = []string{value}
+
+			if err := Write(path, cfg); err != nil {
+				t.Fatal(err)
+			}
+			content, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, cfg) {
+				t.Fatalf("Load() = %#v, want %#v\n%s", got, cfg, content)
+			}
+
+			var parsed struct {
+				WikiDir string   `yaml:"wiki_dir"`
+				Harness string   `yaml:"harness"`
+				Include []string `yaml:"include"`
+				Exclude []string `yaml:"exclude"`
+			}
+			if err := yaml.Unmarshal(content, &parsed); err != nil {
+				t.Fatalf("yaml.Unmarshal() = %v\n%s", err, content)
+			}
+			if parsed.WikiDir != value || parsed.Harness != value ||
+				!reflect.DeepEqual(parsed.Include, []string{value}) ||
+				!reflect.DeepEqual(parsed.Exclude, []string{value}) {
+				t.Fatalf("yaml parsed %#v, want all string fields = %q\n%s", parsed, value, content)
+			}
+		})
 	}
 }

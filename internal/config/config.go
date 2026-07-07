@@ -80,8 +80,8 @@ func Write(path string, cfg Config) error {
 	defer file.Close()
 
 	w := bufio.NewWriter(file)
-	fmt.Fprintf(w, "wiki_dir: %s\n", cfg.WikiDir)
-	fmt.Fprintf(w, "harness: %s\n", cfg.Harness)
+	fmt.Fprintf(w, "wiki_dir: %s\n", quoteYAMLString(cfg.WikiDir))
+	fmt.Fprintf(w, "harness: %s\n", quoteYAMLString(cfg.Harness))
 	fmt.Fprintf(w, "no_agent_files: %t\n", cfg.NoAgentFiles)
 	fmt.Fprintf(w, "max_file_bytes: %d\n", cfg.MaxFileBytes)
 	writeList(w, "include", cfg.Include)
@@ -92,8 +92,12 @@ func Write(path string, cfg Config) error {
 func writeList(w *bufio.Writer, key string, values []string) {
 	fmt.Fprintf(w, "%s:\n", key)
 	for _, value := range values {
-		fmt.Fprintf(w, "  - %s\n", value)
+		fmt.Fprintf(w, "  - %s\n", quoteYAMLString(value))
 	}
+}
+
+func quoteYAMLString(value string) string {
+	return strconv.Quote(value)
 }
 
 // Load reads the small YAML subset written by Write.
@@ -116,7 +120,11 @@ func Load(path string) (Config, error) {
 			if list == nil {
 				return Config{}, fmt.Errorf("list item without list key: %q", line)
 			}
-			*list = append(*list, strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
+			value, err := parseYAMLString(strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
+			if err != nil {
+				return Config{}, err
+			}
+			*list = append(*list, value)
 			continue
 		}
 		list = nil
@@ -127,8 +135,16 @@ func Load(path string) (Config, error) {
 		value = strings.TrimSpace(value)
 		switch key {
 		case "wiki_dir":
+			value, err := parseYAMLString(value)
+			if err != nil {
+				return Config{}, err
+			}
 			cfg.WikiDir = value
 		case "harness":
+			value, err := parseYAMLString(value)
+			if err != nil {
+				return Config{}, err
+			}
 			cfg.Harness = value
 		case "no_agent_files":
 			parsed, err := strconv.ParseBool(value)
@@ -156,4 +172,15 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func parseYAMLString(value string) (string, error) {
+	if !strings.HasPrefix(value, `"`) {
+		return value, nil
+	}
+	parsed, err := strconv.Unquote(value)
+	if err != nil {
+		return "", fmt.Errorf("quoted string %q: %w", value, err)
+	}
+	return parsed, nil
 }
