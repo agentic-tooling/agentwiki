@@ -152,6 +152,69 @@ func TestRunProducesByteIdenticalIndexTree(t *testing.T) {
 	}
 }
 
+func TestRunWritesSourceIndexRecords(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	writeFile(t, root, "service.go", `package service
+
+import "net/http"
+
+func NewServer() {}
+
+func Serve() {
+	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {})
+}
+`)
+	writeFile(t, root, "routes.ts", `import express from "express";
+
+export class Users {
+	list() {}
+}
+
+export function createRouter() {
+	const router = express.Router();
+	router.get("/users", () => {});
+	return router;
+}
+`)
+	writeFile(t, root, "broken.ts", `import { x } from "./x";
+
+export function Broken(
+router.get("/fallback", () => {});
+`)
+
+	if _, err := Run(context.Background(), Options{Root: root, Config: config.Default()}); err != nil {
+		t.Fatal(err)
+	}
+
+	symbols := readJSONL[index.SymbolRecord](t, root, ".personalwiki/index/symbols.jsonl")
+	imports := readJSONL[index.ImportRecord](t, root, ".personalwiki/index/imports.jsonl")
+	routes := readJSONL[index.RouteRecord](t, root, ".personalwiki/index/routes.jsonl")
+	errors := readJSONL[index.IndexError](t, root, ".personalwiki/index/errors.jsonl")
+
+	assertSymbol(t, symbols, "service.go", "NewServer", "func", "")
+	assertSymbol(t, symbols, "routes.ts", "Users", "class", "")
+	assertSymbol(t, symbols, "routes.ts", "list", "method", "Users")
+	assertSymbol(t, symbols, "routes.ts", "createRouter", "func", "")
+	assertLowConfidenceSymbol(t, symbols, "broken.ts", "Broken")
+	assertImport(t, imports, "service.go", "net/http")
+	assertImport(t, imports, "routes.ts", "express")
+	assertImport(t, imports, "broken.ts", "./x")
+	assertRoute(t, routes, "service.go", "", "/health", "go/http")
+	assertRoute(t, routes, "routes.ts", "GET", "/users", "express")
+	assertRoute(t, routes, "broken.ts", "GET", "/fallback", "express")
+
+	foundParseError := false
+	for _, indexedError := range errors {
+		if indexedError.File == "broken.ts" && indexedError.Stage == "parse" {
+			foundParseError = true
+		}
+	}
+	if !foundParseError {
+		t.Fatalf("errors = %#v, want parse error for broken.ts", errors)
+	}
+}
+
 // readIndexTree returns a map of index-relative path -> file contents for every
 // *.json and *.jsonl file under .personalwiki/index.
 func readIndexTree(t *testing.T, root string) map[string]string {
@@ -186,22 +249,22 @@ func readIndexTree(t *testing.T, root string) map[string]string {
 	return tree
 }
 
-func readFileRecords(t *testing.T, root string) []index.FileRecord {
+func readJSONL[T any](t *testing.T, root, name string) []T {
 	t.Helper()
-	file, err := os.Open(filepath.Join(root, ".personalwiki/index/files.jsonl"))
+	file, err := os.Open(filepath.Join(root, filepath.FromSlash(name)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer file.Close()
 
-	var records []index.FileRecord
+	var records []T
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
-		var record index.FileRecord
+		var record T
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatalf("unmarshal %q: %v", line, err)
 		}
@@ -211,6 +274,11 @@ func readFileRecords(t *testing.T, root string) []index.FileRecord {
 		t.Fatal(err)
 	}
 	return records
+}
+
+func readFileRecords(t *testing.T, root string) []index.FileRecord {
+	t.Helper()
+	return readJSONL[index.FileRecord](t, root, ".personalwiki/index/files.jsonl")
 }
 
 func writeFile(t *testing.T, root, name, content string) {
@@ -241,4 +309,44 @@ func runGit(t *testing.T, dir string, args ...string) {
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, output)
 	}
+}
+
+func assertSymbol(t *testing.T, symbols []index.SymbolRecord, file, name, kind, parent string) {
+	t.Helper()
+	for _, symbol := range symbols {
+		if symbol.File == file && symbol.Name == name && symbol.Kind == kind && symbol.Parent == parent && symbol.Confidence == "" {
+			return
+		}
+	}
+	t.Fatalf("missing symbol file=%s name=%s kind=%s parent=%s in %#v", file, name, kind, parent, symbols)
+}
+
+func assertLowConfidenceSymbol(t *testing.T, symbols []index.SymbolRecord, file, name string) {
+	t.Helper()
+	for _, symbol := range symbols {
+		if symbol.File == file && symbol.Name == name && symbol.Confidence == "low" {
+			return
+		}
+	}
+	t.Fatalf("missing low-confidence symbol file=%s name=%s in %#v", file, name, symbols)
+}
+
+func assertImport(t *testing.T, imports []index.ImportRecord, file, target string) {
+	t.Helper()
+	for _, imported := range imports {
+		if imported.File == file && imported.Target == target {
+			return
+		}
+	}
+	t.Fatalf("missing import file=%s target=%s in %#v", file, target, imports)
+}
+
+func assertRoute(t *testing.T, routes []index.RouteRecord, file, method, path, framework string) {
+	t.Helper()
+	for _, route := range routes {
+		if route.File == file && route.Method == method && route.Path == path && route.Framework == framework {
+			return
+		}
+	}
+	t.Fatalf("missing route file=%s method=%s path=%s framework=%s in %#v", file, method, path, framework, routes)
 }
