@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/agentic-tooling/personalwiki/internal/config"
 	"github.com/agentic-tooling/personalwiki/internal/repo"
 	"github.com/agentic-tooling/personalwiki/internal/scanner"
+	"github.com/agentic-tooling/personalwiki/internal/wiki"
 )
 
 const usage = `personalwiki init      [--wiki-dir DIR] [--harness NAME] [--no-agent-files] [--force]
@@ -32,7 +34,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "scan":
 		return runScan(ctx, args[1:], stdout, stderr)
 	case "generate":
-		return runGenerate(args[1:], stdout, stderr)
+		return runGenerate(ctx, args[1:], stdout, stderr)
 	case "verify":
 		return runVerify(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
@@ -97,11 +99,8 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "scan: %v\n", err)
 		return 1
 	}
-	cfg := config.Default()
-	configPath := filepath.Join(root, filepath.FromSlash(cfg.WikiDir), "config.yaml")
-	if loaded, err := config.Load(configPath); err == nil {
-		cfg = loaded
-	} else if !os.IsNotExist(err) {
+	cfg, err := loadConfig(root)
+	if err != nil {
 		fmt.Fprintf(stderr, "scan: %v\n", err)
 		return 1
 	}
@@ -118,7 +117,7 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runGenerate(args []string, stdout, stderr io.Writer) int {
+func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	harness := fs.String("harness", "none", "generation harness")
@@ -127,8 +126,48 @@ func runGenerate(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	fmt.Fprintf(stdout, "generate: stub harness=%s dry_run=%t no_scan=%t\n", *harness, *dryRun, *noScan)
+	if *harness != "none" {
+		fmt.Fprintf(stderr, "generate: harness %q is not implemented yet\n", *harness)
+		return 2
+	}
+	root, err := repo.FindRootFrom(".", os.Getwd)
+	if err != nil {
+		fmt.Fprintf(stderr, "generate: %v\n", err)
+		return 1
+	}
+	cfg, err := loadConfig(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "generate: %v\n", err)
+		return 1
+	}
+	if !*noScan {
+		if _, err := scanner.Run(ctx, scanner.Options{Root: root, Config: cfg}); err != nil {
+			fmt.Fprintf(stderr, "generate: scan: %v\n", err)
+			return 1
+		}
+	}
+	result, err := wiki.GenerateNone(ctx, wiki.GenerateOptions{Root: root, Config: cfg, DryRun: *dryRun})
+	if err != nil {
+		fmt.Fprintf(stderr, "generate: %v\n", err)
+		return 1
+	}
+	if *dryRun {
+		fmt.Fprintf(stdout, "generate: would write %s\n", strings.Join(result.Pages, ", "))
+		return 0
+	}
+	fmt.Fprintf(stdout, "generate: wrote %s\n", strings.Join(result.Pages, ", "))
 	return 0
+}
+
+func loadConfig(root string) (config.Config, error) {
+	cfg := config.Default()
+	configPath := filepath.Join(root, filepath.FromSlash(cfg.WikiDir), "config.yaml")
+	if loaded, err := config.Load(configPath); err == nil {
+		return loaded, nil
+	} else if !os.IsNotExist(err) {
+		return config.Config{}, err
+	}
+	return cfg, nil
 }
 
 func runVerify(args []string, stdout, stderr io.Writer) int {

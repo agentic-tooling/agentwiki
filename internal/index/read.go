@@ -1,0 +1,92 @@
+package index
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type Loaded struct {
+	Repo      RepoInfo
+	Git       json.RawMessage
+	Languages map[string]int
+	Files     []FileRecord
+	Symbols   []SymbolRecord
+	Imports   []ImportRecord
+	Routes    []RouteRecord
+	Configs   []ConfigRecord
+	Errors    []IndexError
+	State     State
+}
+
+func Load(baseDir string) (Loaded, error) {
+	indexDir := filepath.Join(baseDir, "index")
+	var loaded Loaded
+	if err := readJSON(filepath.Join(indexDir, "repo.json"), &loaded.Repo); err != nil {
+		return Loaded{}, err
+	}
+	if err := readJSON(filepath.Join(indexDir, "git.json"), &loaded.Git); err != nil {
+		return Loaded{}, err
+	}
+	if err := readJSON(filepath.Join(indexDir, "languages.json"), &loaded.Languages); err != nil {
+		return Loaded{}, err
+	}
+	if err := readJSONL(filepath.Join(indexDir, "files.jsonl"), &loaded.Files); err != nil {
+		return Loaded{}, err
+	}
+	if err := readJSONL(filepath.Join(indexDir, "symbols.jsonl"), &loaded.Symbols); err != nil {
+		return Loaded{}, err
+	}
+	if err := readJSONL(filepath.Join(indexDir, "imports.jsonl"), &loaded.Imports); err != nil {
+		return Loaded{}, err
+	}
+	if err := readJSONL(filepath.Join(indexDir, "routes.jsonl"), &loaded.Routes); err != nil {
+		return Loaded{}, err
+	}
+	if err := readJSONL(filepath.Join(indexDir, "configs.jsonl"), &loaded.Configs); err != nil {
+		return Loaded{}, err
+	}
+	if err := readJSONL(filepath.Join(indexDir, "errors.jsonl"), &loaded.Errors); err != nil {
+		return Loaded{}, err
+	}
+	if err := readJSON(filepath.Join(baseDir, "state.json"), &loaded.State); err != nil {
+		return Loaded{}, err
+	}
+	return loaded, nil
+}
+
+func readJSON(path string, target any) error {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(content, target)
+}
+
+func readJSONL(path string, target any) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	var rows []json.RawMessage
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		rows = append(rows, json.RawMessage(line))
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	content, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(content, target)
+}
