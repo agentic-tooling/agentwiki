@@ -1,0 +1,159 @@
+package config
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+const defaultMaxFileBytes = 500000
+
+// Config is the project-level PersonalWiki configuration.
+type Config struct {
+	WikiDir      string
+	Harness      string
+	NoAgentFiles bool
+	MaxFileBytes int64
+	Include      []string
+	Exclude      []string
+}
+
+// InitOptions controls config initialization.
+type InitOptions struct {
+	Force bool
+}
+
+// Default returns the v0 default configuration.
+func Default() Config {
+	return Config{
+		WikiDir:      ".personalwiki",
+		Harness:      "none",
+		NoAgentFiles: false,
+		MaxFileBytes: defaultMaxFileBytes,
+		Include:      []string{"**/*"},
+		Exclude:      []string{".git/**", ".personalwiki/**"},
+	}
+}
+
+// Init creates the wiki directory structure and config file.
+func Init(ctx context.Context, root string, cfg Config, opts InitOptions) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+	}
+
+	if strings.TrimSpace(cfg.WikiDir) == "" {
+		return errors.New("wiki directory cannot be empty")
+	}
+
+	base := filepath.Join(root, filepath.FromSlash(cfg.WikiDir))
+	configPath := filepath.Join(base, "config.yaml")
+	if !opts.Force {
+		if _, err := os.Stat(configPath); err == nil {
+			return fmt.Errorf("%s already exists; use --force to overwrite", filepath.ToSlash(filepath.Join(cfg.WikiDir, "config.yaml")))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+
+	for _, dir := range []string{base, filepath.Join(base, "index"), filepath.Join(base, "wiki"), filepath.Join(base, "runs")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+
+	return Write(configPath, cfg)
+}
+
+// Write writes cfg as a small, deterministic YAML document.
+func Write(path string, cfg Config) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	w := bufio.NewWriter(file)
+	fmt.Fprintf(w, "wiki_dir: %s\n", cfg.WikiDir)
+	fmt.Fprintf(w, "harness: %s\n", cfg.Harness)
+	fmt.Fprintf(w, "no_agent_files: %t\n", cfg.NoAgentFiles)
+	fmt.Fprintf(w, "max_file_bytes: %d\n", cfg.MaxFileBytes)
+	writeList(w, "include", cfg.Include)
+	writeList(w, "exclude", cfg.Exclude)
+	return w.Flush()
+}
+
+func writeList(w *bufio.Writer, key string, values []string) {
+	fmt.Fprintf(w, "%s:\n", key)
+	for _, value := range values {
+		fmt.Fprintf(w, "  - %s\n", value)
+	}
+}
+
+// Load reads the small YAML subset written by Write.
+func Load(path string) (Config, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg := Default()
+	var list *[]string
+	scanner := bufio.NewScanner(strings.NewReader(string(content)))
+	for scanner.Scan() {
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "- ") {
+			if list == nil {
+				return Config{}, fmt.Errorf("list item without list key: %q", line)
+			}
+			*list = append(*list, strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
+			continue
+		}
+		list = nil
+		key, value, ok := strings.Cut(trimmed, ":")
+		if !ok {
+			return Config{}, fmt.Errorf("invalid config line: %q", line)
+		}
+		value = strings.TrimSpace(value)
+		switch key {
+		case "wiki_dir":
+			cfg.WikiDir = value
+		case "harness":
+			cfg.Harness = value
+		case "no_agent_files":
+			parsed, err := strconv.ParseBool(value)
+			if err != nil {
+				return Config{}, fmt.Errorf("no_agent_files: %w", err)
+			}
+			cfg.NoAgentFiles = parsed
+		case "max_file_bytes":
+			parsed, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return Config{}, fmt.Errorf("max_file_bytes: %w", err)
+			}
+			cfg.MaxFileBytes = parsed
+		case "include":
+			cfg.Include = nil
+			list = &cfg.Include
+		case "exclude":
+			cfg.Exclude = nil
+			list = &cfg.Exclude
+		default:
+			return Config{}, fmt.Errorf("unknown config key %q", key)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}

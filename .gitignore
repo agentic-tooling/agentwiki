@@ -1,6 +1,18 @@
 # Local scratch / design notes — never committed
 _/
 
+# Assistant context files
+# Keep root AGENTS.md tracked for Codex project guidance.
+!AGENTS.md
+CLAUDE.md
+.claude/
+.codex/
+.opencode/
+opencode.json
+opencode.jsonc
+GEMINI.md
+.antigravity/
+
 # macOS
 .DS_Store
 
