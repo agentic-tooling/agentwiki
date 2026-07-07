@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 )
 
 type FileKind string
@@ -80,7 +81,8 @@ type RepoInfo struct {
 }
 
 type State struct {
-	IndexHash string `json:"index_hash"`
+	IndexHash   string `json:"index_hash"`
+	GeneratedAt string `json:"generated_at"`
 }
 
 type Snapshot struct {
@@ -95,7 +97,7 @@ type Snapshot struct {
 	Errors    []IndexError
 }
 
-func WriteSnapshot(baseDir string, snapshot Snapshot) (State, error) {
+func WriteSnapshot(baseDir string, snapshot Snapshot, generatedAt time.Time) (State, error) {
 	indexDir := filepath.Join(baseDir, "index")
 	if err := os.MkdirAll(indexDir, 0o755); err != nil {
 		return State{}, err
@@ -153,7 +155,10 @@ func WriteSnapshot(baseDir string, snapshot Snapshot) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	state := State{IndexHash: indexHash}
+	state := State{
+		IndexHash:   indexHash,
+		GeneratedAt: generatedAt.UTC().Format(time.RFC3339),
+	}
 	if err := writeJSON(filepath.Join(baseDir, "state.json"), state); err != nil {
 		return State{}, err
 	}

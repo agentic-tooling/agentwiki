@@ -36,7 +36,7 @@ func Collect(ctx context.Context, root, wikiDir string) (Evidence, error) {
 		evidence.Remote = strings.TrimSpace(remote)
 	}
 	if status, err := runGit(ctx, root, "status", "--porcelain"); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(status), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(status), "\n") {
 			if line == "" {
 				continue
 			}
@@ -87,7 +87,7 @@ func Ignored(ctx context.Context, root string, paths []string) (map[string]bool,
 			return nil, err
 		}
 	}
-	for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(stdout.String()), "\n") {
 		if line != "" {
 			ignored[line] = true
 		}

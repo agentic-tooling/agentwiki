@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/agentic-tooling/personalwiki/internal/config"
 	"github.com/agentic-tooling/personalwiki/internal/fswalk"
@@ -64,7 +65,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		Files:     walk.Files,
 		Configs:   walk.Configs,
 		Errors:    walk.Errors,
-	})
+	}, time.Now().UTC())
 	if err != nil {
 		return Result{}, fmt.Errorf("write index: %w", err)
 	}

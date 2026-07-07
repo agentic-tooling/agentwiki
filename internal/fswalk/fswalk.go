@@ -127,22 +127,52 @@ func matchesAny(repoPath string, patterns []string) bool {
 func matchGlob(pattern, repoPath string) bool {
 	pattern = path.Clean(strings.TrimPrefix(pattern, "./"))
 	repoPath = path.Clean(strings.TrimPrefix(repoPath, "./"))
-	if pattern == "**/*" || pattern == "**" {
+	// Full segment match, where "**" spans zero or more path segments. This
+	// covers bare "**"/"**/*" (all), trailing "dir/**" (dir and everything
+	// beneath it), and interior "src/**/*.go".
+	if matchSegments(strings.Split(pattern, "/"), strings.Split(repoPath, "/")) {
 		return true
 	}
-	if strings.HasSuffix(pattern, "/**") {
-		prefix := strings.TrimSuffix(pattern, "/**")
-		return repoPath == prefix || strings.HasPrefix(repoPath, prefix+"/")
-	}
-	matched, err := path.Match(pattern, repoPath)
-	if err == nil && matched {
-		return true
-	}
+	// Convenience: a slash-free pattern also matches against the basename, so
+	// "*.md" matches "docs/readme.md".
 	if !strings.Contains(pattern, "/") {
 		matched, err := path.Match(pattern, path.Base(repoPath))
 		return err == nil && matched
 	}
 	return false
+}
+
+// matchSegments reports whether the glob pattern segments match the path
+// segments. A "**" segment matches zero or more consecutive path segments
+// (including across "/"); every other segment is matched against a single path
+// segment with path.Match semantics ("*" and "?" stay within one segment).
+func matchSegments(pattern, name []string) bool {
+	for len(pattern) > 0 {
+		if pattern[0] == "**" {
+			rest := pattern[1:]
+			if len(rest) == 0 {
+				// Trailing "**" absorbs all remaining segments (including none).
+				return true
+			}
+			// Try consuming 0..len(name) segments with "**".
+			for i := 0; i <= len(name); i++ {
+				if matchSegments(rest, name[i:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(name) == 0 {
+			return false
+		}
+		matched, err := path.Match(pattern[0], name[0])
+		if err != nil || !matched {
+			return false
+		}
+		pattern = pattern[1:]
+		name = name[1:]
+	}
+	return len(name) == 0
 }
 
 func hashFile(absPath string, openFile func(string) (*os.File, error)) (string, error) {
