@@ -97,8 +97,7 @@ func writeList(w *bufio.Writer, key string, values []string) {
 }
 
 func quoteYAMLString(value string) string {
-	quoted := strconv.Quote(value)
-	return strings.ReplaceAll(quoted, `\x`, `\u00`)
+	return strconv.Quote(value)
 }
 
 // Load reads the small YAML subset written by Write.
