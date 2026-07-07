@@ -119,6 +119,36 @@ func TestRunProducesByteIdenticalIndexTree(t *testing.T) {
 	writeFile(t, root, ".gitignore", "ignored.log\n")
 	writeFile(t, root, "main.go", "package main\n")
 	writeFile(t, root, "README.md", "# fixture\n")
+	// Populate symbols/imports/routes so the determinism contract is exercised
+	// with real records (Go + TS), and include a file that trips tree-sitter's
+	// error recovery so the regex fallback path is covered too.
+	writeFile(t, root, "service.go", `package service
+
+import "net/http"
+
+func NewServer() {}
+
+func Serve() {
+	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {})
+}
+`)
+	writeFile(t, root, "routes.ts", `import express from "express";
+
+export class Users {
+	list() {}
+}
+
+export function createRouter() {
+	const router = express.Router();
+	router.get("/users", () => {});
+	return router;
+}
+`)
+	writeFile(t, root, "broken.ts", `import { x } from "./x";
+
+export function Broken(
+router.get("/fallback", () => {});
+`)
 	runGit(t, root, "add", "-A")
 	runGit(t, root, "commit", "-m", "init")
 
@@ -135,6 +165,13 @@ func TestRunProducesByteIdenticalIndexTree(t *testing.T) {
 
 	if len(firstTree) == 0 {
 		t.Fatal("index tree is empty")
+	}
+	// Guard: the determinism contract must be exercised with real records, not an
+	// empty index. If these are empty the byte-identical check is meaningless.
+	for _, name := range []string{"symbols.jsonl", "imports.jsonl", "routes.jsonl"} {
+		if strings.TrimSpace(firstTree[name]) == "" {
+			t.Fatalf("%s is empty; determinism fixture must populate records", name)
+		}
 	}
 	for name, first := range firstTree {
 		second, ok := secondTree[name]

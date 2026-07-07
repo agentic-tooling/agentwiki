@@ -3,10 +3,12 @@ package treesitter
 import (
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -88,33 +90,97 @@ func parseFile(ctx context.Context, file index.FileRecord, content []byte) Resul
 	if root == nil {
 		return fallback(file, content, "tree-sitter returned no root")
 	}
-	if root.HasError() {
-		return fallback(file, content, "tree-sitter parse contains errors")
-	}
+
+	var result Result
 	switch file.Language {
 	case "go":
-		return extractGo(file, content, root)
+		result = extractGo(file, content, root)
 	case "typescript", "javascript":
-		return extractTypeScript(file, content, root)
+		result = extractTypeScript(file, content, root)
 	default:
 		return Result{}
 	}
+
+	// Preserve tree-sitter output even when the parse contains errors: surface a
+	// parse-stage error so it isn't silent, but keep the symbols/imports/routes
+	// the extractor already recovered.
+	if root.HasError() {
+		result.Errors = append(result.Errors, index.IndexError{File: file.Path, Stage: "parse", Detail: "tree-sitter parse contains errors"})
+	}
+
+	// Only fall back to regex when the extractor produced no symbols at all. Do
+	// not duplicate: keep extractor imports/routes when present, and only borrow
+	// the regex ones for a category the extractor left empty.
+	if len(result.Symbols) == 0 {
+		fb := regexFallback(file, content)
+		result.Symbols = fb.Symbols
+		if len(result.Imports) == 0 {
+			result.Imports = fb.Imports
+		}
+		if len(result.Routes) == 0 {
+			result.Routes = fb.Routes
+		}
+	}
+	return result
+}
+
+var (
+	goLangOnce  sync.Once
+	goLang      *sitter.Language
+	tsLangOnce  sync.Once
+	tsLang      *sitter.Language
+	tsxLangOnce sync.Once
+	tsxLang     *sitter.Language
+)
+
+func goLanguage() *sitter.Language {
+	goLangOnce.Do(func() { goLang = sitter.NewLanguage(tree_sitter_go.Language()) })
+	return goLang
+}
+
+func typescriptLanguage() *sitter.Language {
+	tsLangOnce.Do(func() { tsLang = sitter.NewLanguage(tree_sitter_typescript.LanguageTypescript()) })
+	return tsLang
+}
+
+func tsxLanguage() *sitter.Language {
+	tsxLangOnce.Do(func() { tsxLang = sitter.NewLanguage(tree_sitter_typescript.LanguageTSX()) })
+	return tsxLang
 }
 
 func languageForFile(file index.FileRecord) *sitter.Language {
+	if file.Language == "go" {
+		return goLanguage()
+	}
+	switch strings.ToLower(path.Ext(file.Path)) {
+	case ".tsx", ".jsx":
+		return tsxLanguage()
+	case ".ts", ".mts", ".cts", ".js", ".mjs", ".cjs":
+		return typescriptLanguage()
+	}
+	// Fall back to the plain TypeScript grammar for TS/JS files with an
+	// unrecognized extension; plain JS parses fine under the TS grammar.
 	switch file.Language {
-	case "go":
-		return sitter.NewLanguage(tree_sitter_go.Language())
 	case "typescript", "javascript":
-		return sitter.NewLanguage(tree_sitter_typescript.LanguageTypescript())
+		return typescriptLanguage()
 	default:
 		return nil
 	}
 }
 
+// fallback handles the unusable-tree path (nil parser/tree/root or a
+// SetLanguage failure): it records a parse error and returns whatever the regex
+// scanners can recover.
 func fallback(file index.FileRecord, content []byte, detail string) Result {
-	var result Result
+	result := regexFallback(file, content)
 	result.Errors = append(result.Errors, index.IndexError{File: file.Path, Stage: "parse", Detail: detail})
+	return result
+}
+
+// regexFallback runs the language-appropriate regex scanners without recording
+// an error, so callers can decide whether the situation warrants one.
+func regexFallback(file index.FileRecord, content []byte) Result {
+	var result Result
 	switch file.Language {
 	case "go":
 		result.Symbols = fallbackGoSymbols(file, content)
@@ -129,13 +195,8 @@ func fallback(file index.FileRecord, content []byte, detail string) Result {
 
 func extractGo(file index.FileRecord, content []byte, root *sitter.Node) Result {
 	var result Result
-	packageName := ""
 	walk(root, func(node *sitter.Node) {
 		switch node.Kind() {
-		case "package_clause":
-			if name := firstNamedChildText(node, content); name != "" {
-				packageName = name
-			}
 		case "function_declaration":
 			if name := fieldText(node, "name", content); name != "" {
 				result.Symbols = append(result.Symbols, symbol(file, node, name, "func", "", signature(node, content)))
@@ -154,16 +215,16 @@ func extractGo(file index.FileRecord, content []byte, root *sitter.Node) Result 
 				result.Symbols = append(result.Symbols, symbol(file, node, name, kind, "", signature(node, content)))
 			}
 		case "const_spec":
-			result.Symbols = append(result.Symbols, goValueSymbols(file, node, content, "const")...)
+			if !hasAncestorKind(node, "function_declaration", "method_declaration", "func_literal", "block") {
+				result.Symbols = append(result.Symbols, goValueSymbols(file, node, content, "const")...)
+			}
 		case "var_spec":
-			result.Symbols = append(result.Symbols, goValueSymbols(file, node, content, "var")...)
+			if !hasAncestorKind(node, "function_declaration", "method_declaration", "func_literal", "block") {
+				result.Symbols = append(result.Symbols, goValueSymbols(file, node, content, "var")...)
+			}
 		case "import_spec":
 			if target := unquoteLiteral(fieldText(node, "path", content)); target != "" {
-				source := packageName
-				if source == "" {
-					source = file.Path
-				}
-				result.Imports = append(result.Imports, index.ImportRecord{File: file.Path, Source: source, Target: target, Language: file.Language})
+				result.Imports = append(result.Imports, index.ImportRecord{File: file.Path, Source: file.Path, Target: target, Language: file.Language})
 			}
 		case "call_expression":
 			if route, ok := goRoute(file, node, content); ok {
@@ -224,17 +285,29 @@ func extractTypeScript(file index.FileRecord, content []byte, root *sitter.Node)
 			if name := fieldText(node, "name", content); name != "" {
 				result.Symbols = append(result.Symbols, symbol(file, node, name, "type", "", signature(node, content)))
 			}
-		case "method_definition", "public_field_definition":
+		case "method_definition":
 			if name := fieldText(node, "name", content); name != "" {
 				result.Symbols = append(result.Symbols, symbol(file, node, name, "method", nearestClassName(node, content), signature(node, content)))
 			}
-		case "variable_declarator":
+		case "public_field_definition":
 			if name := fieldText(node, "name", content); name != "" {
-				kind := "var"
+				kind := "field"
 				if value := node.ChildByFieldName("value"); value != nil && (value.Kind() == "arrow_function" || value.Kind() == "function") {
-					kind = "func"
+					kind = "method"
 				}
-				result.Symbols = append(result.Symbols, symbol(file, node, name, kind, "", signature(node, content)))
+				result.Symbols = append(result.Symbols, symbol(file, node, name, kind, nearestClassName(node, content), signature(node, content)))
+			}
+		case "variable_declarator":
+			// Only record top-level (module-scope) const/var bindings; block-scoped
+			// locals inside function/method/arrow bodies are noise.
+			if !hasAncestorKind(node, "statement_block", "function", "arrow_function", "method_definition") {
+				if name := fieldText(node, "name", content); name != "" {
+					kind := "var"
+					if value := node.ChildByFieldName("value"); value != nil && (value.Kind() == "arrow_function" || value.Kind() == "function") {
+						kind = "func"
+					}
+					result.Symbols = append(result.Symbols, symbol(file, node, name, kind, "", signature(node, content)))
+				}
 			}
 		case "import_statement":
 			if target := unquoteLiteral(fieldText(node, "source", content)); target != "" {
@@ -252,11 +325,22 @@ func extractTypeScript(file index.FileRecord, content []byte, root *sitter.Node)
 func tsRoute(file index.FileRecord, node *sitter.Node, content []byte) (index.RouteRecord, bool) {
 	fn := node.ChildByFieldName("function")
 	args := node.ChildByFieldName("arguments")
-	if fn == nil || args == nil {
+	if fn == nil || args == nil || fn.Kind() != "member_expression" {
 		return index.RouteRecord{}, false
 	}
-	fnText := strings.TrimSpace(fn.Utf8Text(content))
-	method := routeMethod(fnText)
+	// Only treat calls whose receiver is exactly `app` or `router` as routes;
+	// this mirrors the regex fallback and avoids false positives such as
+	// axios.get("/x") or db.get("k"), and middleware like app.use(...).
+	object := fn.ChildByFieldName("object")
+	property := fn.ChildByFieldName("property")
+	if object == nil || property == nil {
+		return index.RouteRecord{}, false
+	}
+	receiver := strings.TrimSpace(object.Utf8Text(content))
+	if receiver != "app" && receiver != "router" {
+		return index.RouteRecord{}, false
+	}
+	method := routeMethod(strings.TrimSpace(property.Utf8Text(content)))
 	if method == "" {
 		return index.RouteRecord{}, false
 	}
@@ -267,11 +351,10 @@ func tsRoute(file index.FileRecord, node *sitter.Node, content []byte) (index.Ro
 	return index.RouteRecord{Method: strings.ToUpper(method), Path: pathValue, File: file.Path, StartLine: startLine(node), Framework: "express"}, true
 }
 
-func routeMethod(fnText string) string {
-	for _, method := range []string{"get", "post", "put", "delete", "patch", "use"} {
-		if strings.HasSuffix(fnText, "."+method) || fnText == method {
-			return method
-		}
+func routeMethod(name string) string {
+	switch name {
+	case "get", "post", "put", "delete", "patch":
+		return name
 	}
 	return ""
 }
@@ -308,11 +391,15 @@ func fieldText(node *sitter.Node, field string, content []byte) string {
 	return strings.TrimSpace(child.Utf8Text(content))
 }
 
-func firstNamedChildText(node *sitter.Node, content []byte) string {
-	if node.NamedChildCount() == 0 {
-		return ""
+func hasAncestorKind(node *sitter.Node, kinds ...string) bool {
+	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
+		for _, kind := range kinds {
+			if parent.Kind() == kind {
+				return true
+			}
+		}
 	}
-	return strings.TrimSpace(node.NamedChild(0).Utf8Text(content))
+	return false
 }
 
 func firstStringArgument(args *sitter.Node, content []byte) string {
@@ -321,9 +408,26 @@ func firstStringArgument(args *sitter.Node, content []byte) string {
 		switch child.Kind() {
 		case "interpreted_string_literal", "raw_string_literal", "string", "string_fragment":
 			return unquoteLiteral(strings.TrimSpace(child.Utf8Text(content)))
+		case "template_string":
+			if value := templateLiteralPrefix(child, content); value != "" {
+				return value
+			}
 		}
 	}
 	return ""
+}
+
+// templateLiteralPrefix returns the literal text of a template string, stripped
+// of its backticks. If the template contains an interpolation (`${...}`), only
+// the literal prefix before the first interpolation is returned so the result
+// stays deterministic.
+func templateLiteralPrefix(node *sitter.Node, content []byte) string {
+	raw := strings.TrimSpace(node.Utf8Text(content))
+	raw = strings.Trim(raw, "`")
+	if idx := strings.Index(raw, "${"); idx >= 0 {
+		raw = raw[:idx]
+	}
+	return raw
 }
 
 func signature(node *sitter.Node, content []byte) string {
@@ -387,7 +491,7 @@ var (
 	tsClassRE  = regexp.MustCompile(`(?m)^\s*(?:export\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
 	tsVarRE    = regexp.MustCompile(`(?m)^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>`)
 	tsImportRE = regexp.MustCompile(`(?m)\bfrom\s+["']([^"']+)["']|^\s*import\s+["']([^"']+)["']`)
-	tsRouteRE  = regexp.MustCompile(`(?m)\b(?:app|router)\.(get|post|put|delete|patch|use)\s*\(\s*["']([^"']+)["']`)
+	tsRouteRE  = regexp.MustCompile(`(?m)\b(?:app|router)\.(get|post|put|delete|patch)\s*\(\s*["']([^"']+)["']`)
 )
 
 func fallbackGoSymbols(file index.FileRecord, content []byte) []index.SymbolRecord {
