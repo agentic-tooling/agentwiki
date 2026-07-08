@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,7 +81,20 @@ func parseFile(ctx context.Context, file index.FileRecord, content []byte) Resul
 	if err := parser.SetLanguage(language); err != nil {
 		return fallback(file, content, err.Error())
 	}
-	tree := parser.ParseCtx(ctx, content, nil)
+	tree := parser.ParseWithOptions(
+		func(i int, _ sitter.Point) []byte {
+			if i < len(content) {
+				return content[i:]
+			}
+			return []byte{}
+		},
+		nil,
+		&sitter.ParseOptions{
+			ProgressCallback: func(_ sitter.ParseState) bool {
+				return ctx.Err() != nil
+			},
+		},
+	)
 	if tree == nil {
 		return fallback(file, content, "tree-sitter returned no tree")
 	}
@@ -393,10 +407,8 @@ func fieldText(node *sitter.Node, field string, content []byte) string {
 
 func hasAncestorKind(node *sitter.Node, kinds ...string) bool {
 	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
-		for _, kind := range kinds {
-			if parent.Kind() == kind {
-				return true
-			}
+		if slices.Contains(kinds, parent.Kind()) {
+			return true
 		}
 	}
 	return false

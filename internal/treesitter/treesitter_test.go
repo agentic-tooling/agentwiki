@@ -239,6 +239,45 @@ func Wrap() int {
 	assertNoSymbol(t, goResult.Symbols, "scope.go", "innerConst")
 }
 
+func TestParseFilesEmitsGroupedTopLevelVarAndConst(t *testing.T) {
+	root := t.TempDir()
+	// Grouped top-level var/const are wrapped in var_spec_list/const_spec_list
+	// (not "block"), so the hasAncestorKind block check must not drop them.
+	writeFile(t, root, "grouped.go", `package grouped
+
+var (
+	TopA = 1
+	TopB = 2
+)
+
+const (
+	TopC = 3
+)
+
+func Wrap() int {
+	var (
+		localVar = 10
+	)
+	const localConst = 20
+	return localVar + localConst
+}
+`)
+
+	result := ParseFiles(context.Background(), Options{Root: root}, []index.FileRecord{sourceFile("grouped.go", "go")})
+	if len(result.Errors) != 0 {
+		t.Fatalf("ParseFiles() errors = %#v, want none", result.Errors)
+	}
+
+	// Grouped top-level declarations are emitted at module scope (Parent == "").
+	assertSymbol(t, result.Symbols, "grouped.go", "TopA", "var", "")
+	assertSymbol(t, result.Symbols, "grouped.go", "TopB", "var", "")
+	assertSymbol(t, result.Symbols, "grouped.go", "TopC", "const", "")
+
+	// Function-local var/const (grouped or single) must not be emitted.
+	assertNoSymbol(t, result.Symbols, "grouped.go", "localVar")
+	assertNoSymbol(t, result.Symbols, "grouped.go", "localConst")
+}
+
 func TestParseFilesRecordsSymbolRanges(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "ranges.go", `package ranges
