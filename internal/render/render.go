@@ -1,6 +1,7 @@
 package render
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"sort"
@@ -37,12 +38,25 @@ func QuickstartMarkdown(idx index.Loaded) string {
 	var b strings.Builder
 	b.WriteString("# Quickstart\n\n")
 	writeIndexSummary(&b, idx)
+	writeOrientation(&b, idx)
+
 	b.WriteString("## Start Here\n\n")
 	entrypoints := entrypointFiles(idx.Files)
 	if len(entrypoints) == 0 {
 		b.WriteString("- No obvious entrypoint files were found in the index.\n")
 	} else {
 		for _, file := range entrypoints {
+			fmt.Fprintf(&b, "- `%s` - %s file\n", file.Path, file.Kind)
+		}
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## Project Manifests\n\n")
+	manifests := manifestFiles(idx.Files)
+	if len(manifests) == 0 {
+		b.WriteString("- No project manifests were found in the index.\n")
+	} else {
+		for _, file := range manifests {
 			fmt.Fprintf(&b, "- `%s` - %s file\n", file.Path, file.Kind)
 		}
 	}
@@ -75,7 +89,7 @@ func QuickstartMarkdown(idx index.Loaded) string {
 			if method == "" {
 				method = "ANY"
 			}
-			fmt.Fprintf(&b, "- `%s` `%s` - `%s:%d-%d`", method, route.Path, route.File, route.StartLine, route.StartLine)
+			fmt.Fprintf(&b, "- `%s` `%s` - `%s:%d`", method, route.Path, route.File, route.StartLine)
 			if route.Framework != "" {
 				fmt.Fprintf(&b, " (%s)", route.Framework)
 			}
@@ -95,6 +109,116 @@ func writeIndexSummary(b *strings.Builder, idx index.Loaded) {
 	fmt.Fprintf(b, "Index hash: `%s`\n\n", idx.State.IndexHash)
 	fmt.Fprintf(b, "Indexed %d files, %d symbols, %d imports, %d routes, and %d config files.\n\n",
 		len(idx.Files), len(idx.Symbols), len(idx.Imports), len(idx.Routes), len(idx.Configs))
+	writeGitSummary(b, idx)
+}
+
+// writeGitSummary surfaces the branch, short head, and working-tree state that
+// the scanner captured in git.json. It unmarshals into a local struct (no
+// dependency on internal/git) and omits the line entirely when git evidence is
+// absent or empty, so it stays a pure function of the index.
+func writeGitSummary(b *strings.Builder, idx index.Loaded) {
+	if len(idx.Git) == 0 {
+		return
+	}
+	var git struct {
+		Head   string `json:"head"`
+		Branch string `json:"branch"`
+		Dirty  bool   `json:"dirty"`
+	}
+	if err := json.Unmarshal(idx.Git, &git); err != nil {
+		return
+	}
+	head := git.Head
+	if len(head) > 7 {
+		head = head[:7]
+	}
+	state := "clean"
+	if git.Dirty {
+		state = "dirty"
+	}
+	switch {
+	case git.Branch != "" && head != "":
+		fmt.Fprintf(b, "Branch `%s` at `%s` (%s working tree).\n\n", git.Branch, head, state)
+	case git.Branch != "":
+		fmt.Fprintf(b, "Branch `%s` (%s working tree).\n\n", git.Branch, state)
+	case head != "":
+		fmt.Fprintf(b, "At `%s` (%s working tree).\n\n", head, state)
+	}
+}
+
+// writeOrientation renders the quickstart's "what is this repo" block: a README
+// blurb, a test-file count, and a language-aware run hint. Every value is
+// derived from the on-disk index, keeping generate pure.
+func writeOrientation(b *strings.Builder, idx index.Loaded) {
+	b.WriteString("## What is this repo\n\n")
+	if summary := strings.TrimSpace(idx.Repo.ReadmeSummary); summary != "" {
+		b.WriteString(summary + "\n\n")
+	} else {
+		b.WriteString("No README summary was found.\n\n")
+	}
+	testFiles := countTestFiles(idx.Files)
+	noun := "test files"
+	if testFiles == 1 {
+		noun = "test file"
+	}
+	fmt.Fprintf(b, "%d %s indexed.\n\n", testFiles, noun)
+
+	b.WriteString("## Getting Started\n\n")
+	hints := runHints(idx)
+	if len(hints) == 0 {
+		b.WriteString("- No language-specific run hint could be derived from the index.\n")
+	} else {
+		for _, hint := range hints {
+			fmt.Fprintf(b, "- %s\n", hint)
+		}
+	}
+	b.WriteString("\n")
+}
+
+func countTestFiles(files []index.FileRecord) int {
+	count := 0
+	for _, file := range files {
+		if file.Kind == index.FileKindTest {
+			count++
+		}
+	}
+	return count
+}
+
+// runHints derives build/run suggestions from index data already present: the
+// project manifests and the dominant language. It reads nothing new.
+func runHints(idx index.Loaded) []string {
+	hasGoMod, hasPackageJSON := false, false
+	for _, file := range manifestFiles(idx.Files) {
+		switch path.Base(file.Path) {
+		case "go.mod":
+			hasGoMod = true
+		case "package.json":
+			hasPackageJSON = true
+		}
+	}
+	var hints []string
+	if hasGoMod && topLanguage(idx.Languages) == "go" {
+		hints = append(hints, "This is a Go module - build with `go build ./...` and run with `go run ./...`.")
+	}
+	if hasPackageJSON {
+		hints = append(hints, "This project has a `package.json` - install dependencies with `pnpm install` and run scripts with `pnpm run <script>`.")
+	}
+	return hints
+}
+
+// topLanguage returns the language with the most files, breaking ties by
+// language name so the result is deterministic.
+func topLanguage(languages map[string]int) string {
+	best := ""
+	bestCount := -1
+	for _, language := range sortedKeys(languages) {
+		if languages[language] > bestCount {
+			bestCount = languages[language]
+			best = language
+		}
+	}
+	return best
 }
 
 func writeLanguages(b *strings.Builder, idx index.Loaded) {
@@ -123,12 +247,22 @@ func writeDirectories(b *strings.Builder, idx index.Loaded) {
 
 func writeEntrypoints(b *strings.Builder, idx index.Loaded) {
 	b.WriteString("## Entrypoints\n\n")
-	entrypoints := entrypointFiles(idx.Files)
-	if len(entrypoints) == 0 {
+	if entrypoints := entrypointFiles(idx.Files); len(entrypoints) == 0 {
 		b.WriteString("- No obvious entrypoint files were found.\n\n")
-		return
+	} else {
+		writeFileList(b, entrypoints)
 	}
-	for _, file := range entrypoints {
+
+	b.WriteString("## Project Manifests\n\n")
+	if manifests := manifestFiles(idx.Files); len(manifests) == 0 {
+		b.WriteString("- No project manifests were found.\n\n")
+	} else {
+		writeFileList(b, manifests)
+	}
+}
+
+func writeFileList(b *strings.Builder, files []index.FileRecord) {
+	for _, file := range files {
 		fmt.Fprintf(b, "- `%s` - %s file", file.Path, file.Kind)
 		if file.Language != "" {
 			fmt.Fprintf(b, " (%s)", file.Language)
@@ -177,7 +311,7 @@ func writeRoutes(b *strings.Builder, idx index.Loaded) {
 		if method == "" {
 			method = "ANY"
 		}
-		fmt.Fprintf(b, "- `%s` `%s` - `%s:%d-%d`", method, route.Path, route.File, route.StartLine, route.StartLine)
+		fmt.Fprintf(b, "- `%s` `%s` - `%s:%d`", method, route.Path, route.File, route.StartLine)
 		if route.Framework != "" {
 			fmt.Fprintf(b, " (%s)", route.Framework)
 		}
@@ -232,16 +366,32 @@ func writeErrors(b *strings.Builder, idx index.Loaded) {
 	}
 }
 
+// entrypointFiles returns runnable entrypoints (main.go, anything under cmd/),
+// deterministically sorted by path. Manifests are reported separately by
+// manifestFiles.
 func entrypointFiles(files []index.FileRecord) []index.FileRecord {
 	var entrypoints []index.FileRecord
 	for _, file := range files {
-		base := path.Base(file.Path)
-		if base == "main.go" || base == "package.json" || base == "go.mod" || strings.HasPrefix(file.Path, "cmd/") {
+		if path.Base(file.Path) == "main.go" || strings.HasPrefix(file.Path, "cmd/") {
 			entrypoints = append(entrypoints, file)
 		}
 	}
 	sort.Slice(entrypoints, func(i, j int) bool { return entrypoints[i].Path < entrypoints[j].Path })
 	return entrypoints
+}
+
+// manifestFiles returns project manifests (go.mod, package.json),
+// deterministically sorted by path.
+func manifestFiles(files []index.FileRecord) []index.FileRecord {
+	var manifests []index.FileRecord
+	for _, file := range files {
+		switch path.Base(file.Path) {
+		case "go.mod", "package.json":
+			manifests = append(manifests, file)
+		}
+	}
+	sort.Slice(manifests, func(i, j int) bool { return manifests[i].Path < manifests[j].Path })
+	return manifests
 }
 
 // selectKeySymbols filters out symbols that live in test files, then chooses up
@@ -352,10 +502,7 @@ func topDir(filePath string) string {
 	if dir == "." {
 		return "."
 	}
-	first, _, found := strings.Cut(dir, "/")
-	if !found {
-		return first + "/"
-	}
+	first, _, _ := strings.Cut(dir, "/")
 	return first + "/"
 }
 

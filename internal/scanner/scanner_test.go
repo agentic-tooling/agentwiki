@@ -252,6 +252,68 @@ router.get("/fallback", () => {});
 	}
 }
 
+func TestRunCapturesReadmeSummary(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	writeFile(t, root, "main.go", "package main\n")
+	writeFile(t, root, "README.md", "# My Project\n\nThis project does things.\nSecond line of the paragraph.\n\nNot in the summary.\n")
+
+	if _, err := Run(context.Background(), Options{Root: root, Config: config.Default()}); err != nil {
+		t.Fatal(err)
+	}
+	repo := readRepoInfo(t, root)
+	want := "This project does things. Second line of the paragraph."
+	if repo.ReadmeSummary != want {
+		t.Fatalf("readme summary = %q, want %q", repo.ReadmeSummary, want)
+	}
+
+	// Determinism: repo.json is byte-identical on a second scan of the same state.
+	first := readFile(t, root, ".personalwiki/index/repo.json")
+	if _, err := Run(context.Background(), Options{Root: root, Config: config.Default()}); err != nil {
+		t.Fatal(err)
+	}
+	if second := readFile(t, root, ".personalwiki/index/repo.json"); second != first {
+		t.Fatalf("repo.json changed between scans\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+}
+
+func TestReadmeSummaryHelpers(t *testing.T) {
+	t.Run("skips heading and stops at blank line", func(t *testing.T) {
+		got := firstParagraph("# Title\n\nFirst paragraph line.\nStill first.\n\nSecond paragraph.\n")
+		if want := "First paragraph line. Still first."; got != want {
+			t.Fatalf("firstParagraph = %q, want %q", got, want)
+		}
+	})
+	t.Run("no readme returns empty", func(t *testing.T) {
+		if got := pickReadme([]index.FileRecord{{Path: "main.go"}}); got != "" {
+			t.Fatalf("pickReadme = %q, want empty", got)
+		}
+	})
+	t.Run("prefers README.md and skips secret-like", func(t *testing.T) {
+		files := []index.FileRecord{
+			{Path: "README.rst", Kind: index.FileKindDocs},
+			{Path: "README.md", Kind: index.FileKindDocs},
+			{Path: "docs/README.md", Kind: index.FileKindDocs},
+		}
+		if got := pickReadme(files); got != "README.md" {
+			t.Fatalf("pickReadme = %q, want README.md", got)
+		}
+		secret := []index.FileRecord{{Path: "README.md", SecretLike: true}}
+		if got := pickReadme(secret); got != "" {
+			t.Fatalf("pickReadme skipped secret? got %q, want empty", got)
+		}
+	})
+}
+
+func readRepoInfo(t *testing.T, root string) index.RepoInfo {
+	t.Helper()
+	var repo index.RepoInfo
+	if err := json.Unmarshal([]byte(readFile(t, root, ".personalwiki/index/repo.json")), &repo); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
 // readIndexTree returns a map of index-relative path -> file contents for every
 // *.json and *.jsonl file under .personalwiki/index.
 func readIndexTree(t *testing.T, root string) map[string]string {

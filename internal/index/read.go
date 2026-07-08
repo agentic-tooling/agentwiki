@@ -3,6 +3,7 @@ package index
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,15 +61,18 @@ func Load(baseDir string) (Loaded, error) {
 func readJSON(path string, target any) error {
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("load index %s: %w", path, err)
 	}
-	return json.Unmarshal(content, target)
+	if err := json.Unmarshal(content, target); err != nil {
+		return fmt.Errorf("load index %s: %w", path, err)
+	}
+	return nil
 }
 
 func readJSONL(path string, target any) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("load index %s: %w", path, err)
 	}
 	defer file.Close()
 
@@ -86,11 +90,14 @@ func readJSONL(path string, target any) error {
 		rows = append(rows, json.RawMessage(line))
 	}
 	if err := scanner.Err(); err != nil {
-		return err
+		return fmt.Errorf("load index %s: %w", path, err)
 	}
 	content, err := json.Marshal(rows)
 	if err != nil {
-		return err
+		return fmt.Errorf("load index %s: %w", path, err)
 	}
-	return json.Unmarshal(content, target)
+	if err := json.Unmarshal(content, target); err != nil {
+		return fmt.Errorf("load index %s: %w", path, err)
+	}
+	return nil
 }

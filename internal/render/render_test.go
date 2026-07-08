@@ -27,8 +27,11 @@ Indexed 3 files, 2 symbols, 1 imports, 1 routes, and 1 config files.
 
 ## Entrypoints
 
-- ` + "`go.mod`" + ` - config file
 - ` + "`main.go`" + ` - source file (go)
+
+## Project Manifests
+
+- ` + "`go.mod`" + ` - config file
 
 ## Key Symbols
 
@@ -37,7 +40,7 @@ Indexed 3 files, 2 symbols, 1 imports, 1 routes, and 1 config files.
 
 ## Routes
 
-- ` + "`GET`" + ` ` + "`/users`" + ` - ` + "`src/routes.ts:6-6`" + ` (express)
+- ` + "`GET`" + ` ` + "`/users`" + ` - ` + "`src/routes.ts:6`" + ` (express)
 
 ## Imports
 
@@ -64,10 +67,23 @@ Index hash: ` + "`abc123`" + `
 
 Indexed 3 files, 2 symbols, 1 imports, 1 routes, and 1 config files.
 
+## What is this repo
+
+No README summary was found.
+
+0 test files indexed.
+
+## Getting Started
+
+- This is a Go module - build with ` + "`go build ./...`" + ` and run with ` + "`go run ./...`" + `.
+
 ## Start Here
 
-- ` + "`go.mod`" + ` - config file
 - ` + "`main.go`" + ` - source file
+
+## Project Manifests
+
+- ` + "`go.mod`" + ` - config file
 
 ## Key Symbols
 
@@ -76,7 +92,7 @@ Indexed 3 files, 2 symbols, 1 imports, 1 routes, and 1 config files.
 
 ## Routes
 
-- ` + "`GET`" + ` ` + "`/users`" + ` - ` + "`src/routes.ts:6-6`" + ` (express)
+- ` + "`GET`" + ` ` + "`/users`" + ` - ` + "`src/routes.ts:6`" + ` (express)
 
 ## Generated Artifacts
 
@@ -165,6 +181,127 @@ func TestWriteSymbols_AllTestSymbols(t *testing.T) {
 	writeSymbols(&b, idx, 40)
 	if got := b.String(); !strings.Contains(got, "No non-test symbols were indexed.") {
 		t.Fatalf("writeSymbols with only test symbols = %q", got)
+	}
+}
+
+func TestWriteGitSummary_PresentAndAbsent(t *testing.T) {
+	t.Run("present dirty", func(t *testing.T) {
+		var b strings.Builder
+		idx := index.Loaded{Git: []byte(`{"head":"abcdef1234567890","branch":"feat/x","dirty":true}`)}
+		writeGitSummary(&b, idx)
+		if got, want := b.String(), "Branch `feat/x` at `abcdef1` (dirty working tree).\n\n"; got != want {
+			t.Fatalf("git summary = %q, want %q", got, want)
+		}
+	})
+	t.Run("branch only clean", func(t *testing.T) {
+		var b strings.Builder
+		idx := index.Loaded{Git: []byte(`{"branch":"main","dirty":false}`)}
+		writeGitSummary(&b, idx)
+		if got, want := b.String(), "Branch `main` (clean working tree).\n\n"; got != want {
+			t.Fatalf("git summary = %q, want %q", got, want)
+		}
+	})
+	t.Run("absent", func(t *testing.T) {
+		var b strings.Builder
+		writeGitSummary(&b, index.Loaded{})
+		if got := b.String(); got != "" {
+			t.Fatalf("git summary for empty git = %q, want empty", got)
+		}
+	})
+	t.Run("empty fields omitted", func(t *testing.T) {
+		var b strings.Builder
+		writeGitSummary(&b, index.Loaded{Git: []byte(`{"head":"","branch":"","dirty":false}`)})
+		if got := b.String(); got != "" {
+			t.Fatalf("git summary for empty fields = %q, want empty", got)
+		}
+	})
+	t.Run("invalid json ignored", func(t *testing.T) {
+		var b strings.Builder
+		writeGitSummary(&b, index.Loaded{Git: []byte(`not json`)})
+		if got := b.String(); got != "" {
+			t.Fatalf("git summary for invalid json = %q, want empty", got)
+		}
+	})
+}
+
+func TestQuickstart_ReadmeSummaryAndTestCount(t *testing.T) {
+	idx := index.Loaded{
+		Repo: index.RepoInfo{ReadmeSummary: "A local-first Go CLI that indexes a repo."},
+		Files: []index.FileRecord{
+			{Path: "main.go", Kind: index.FileKindSource, Language: "go"},
+			{Path: "main_test.go", Kind: index.FileKindTest, Language: "go"},
+			{Path: "internal/a/a_test.go", Kind: index.FileKindTest, Language: "go"},
+		},
+	}
+	got := QuickstartMarkdown(idx)
+	if !strings.Contains(got, "A local-first Go CLI that indexes a repo.") {
+		t.Fatalf("quickstart missing README blurb:\n%s", got)
+	}
+	if !strings.Contains(got, "2 test files indexed.") {
+		t.Fatalf("quickstart missing test count:\n%s", got)
+	}
+}
+
+func TestEntrypointAndManifestSplit(t *testing.T) {
+	files := []index.FileRecord{
+		{Path: "cmd/app/main.go", Kind: index.FileKindSource, Language: "go"},
+		{Path: "main.go", Kind: index.FileKindSource, Language: "go"},
+		{Path: "go.mod", Kind: index.FileKindConfig},
+		{Path: "package.json", Kind: index.FileKindConfig},
+	}
+	entrypoints := entrypointFiles(files)
+	manifests := manifestFiles(files)
+
+	var entPaths, manPaths []string
+	for _, f := range entrypoints {
+		entPaths = append(entPaths, f.Path)
+	}
+	for _, f := range manifests {
+		manPaths = append(manPaths, f.Path)
+	}
+	if got, want := strings.Join(entPaths, ","), "cmd/app/main.go,main.go"; got != want {
+		t.Fatalf("entrypoints = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(manPaths, ","), "go.mod,package.json"; got != want {
+		t.Fatalf("manifests = %q, want %q", got, want)
+	}
+}
+
+func TestRunHints_GoAndJS(t *testing.T) {
+	goIdx := index.Loaded{
+		Languages: map[string]int{"go": 3},
+		Files:     []index.FileRecord{{Path: "go.mod", Kind: index.FileKindConfig}},
+	}
+	hints := runHints(goIdx)
+	if len(hints) != 1 || !strings.Contains(hints[0], "go build ./...") {
+		t.Fatalf("go run hints = %#v", hints)
+	}
+
+	jsIdx := index.Loaded{
+		Languages: map[string]int{"typescript": 5},
+		Files:     []index.FileRecord{{Path: "package.json", Kind: index.FileKindConfig}},
+	}
+	hints = runHints(jsIdx)
+	if len(hints) != 1 || !strings.Contains(hints[0], "pnpm install") {
+		t.Fatalf("js run hints = %#v", hints)
+	}
+
+	// go.mod present but Go is not the top language: no Go hint.
+	notGo := index.Loaded{
+		Languages: map[string]int{"go": 1, "python": 5},
+		Files:     []index.FileRecord{{Path: "go.mod", Kind: index.FileKindConfig}},
+	}
+	if hints := runHints(notGo); len(hints) != 0 {
+		t.Fatalf("run hints when Go is not dominant = %#v, want none", hints)
+	}
+}
+
+func TestTopLanguage_TieBreakByName(t *testing.T) {
+	if got := topLanguage(map[string]int{"go": 2, "python": 2}); got != "go" {
+		t.Fatalf("topLanguage tie = %q, want go", got)
+	}
+	if got := topLanguage(map[string]int{}); got != "" {
+		t.Fatalf("topLanguage empty = %q, want empty", got)
 	}
 }
 
