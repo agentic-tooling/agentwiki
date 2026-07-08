@@ -78,6 +78,11 @@ type IndexError struct {
 
 type RepoInfo struct {
 	Root string `json:"root"`
+	// ReadmeSummary is the first paragraph of the repo's root README, captured
+	// at scan time so generate can surface a "what is this repo" blurb without
+	// reading working-tree files. Lives in repo.json, which is excluded from
+	// index_hash, so populating it does not change the determinism hash.
+	ReadmeSummary string `json:"readme_summary,omitempty"`
 }
 
 type State struct {
