@@ -68,7 +68,6 @@ func TestCommandStubsParseFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		{name: "generate", args: []string{"generate", "--harness", "none", "--dry-run", "--no-scan"}, want: "generate: stub harness=none"},
 		{name: "verify", args: []string{"verify", "--json", "--strict"}, want: `"command":"verify"`},
 	}
 
@@ -83,6 +82,47 @@ func TestCommandStubsParseFlags(t *testing.T) {
 				t.Fatalf("stdout = %q, want %q", stdout.String(), tt.want)
 			}
 		})
+	}
+}
+
+func TestGenerateHarnessNoneWritesWiki(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"generate", "--harness", "none"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Run(generate) code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "quickstart.md") || !strings.Contains(stdout.String(), "source-map.md") {
+		t.Fatalf("stdout = %q, want generated page names", stdout.String())
+	}
+	for _, path := range []string{
+		".personalwiki/wiki/quickstart.md",
+		".personalwiki/wiki/source-map.md",
+	} {
+		content, err := os.ReadFile(filepath.Join(dir, path))
+		if err != nil {
+			t.Fatalf("expected %s: %v", path, err)
+		}
+		if !strings.Contains(string(content), "main.go") {
+			t.Fatalf("%s = %q, want main.go citation", path, content)
+		}
 	}
 }
 
