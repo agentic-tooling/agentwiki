@@ -62,29 +62,6 @@ func TestInitWritesConfigAndDirs(t *testing.T) {
 	}
 }
 
-func TestCommandStubsParseFlags(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{name: "verify", args: []string{"verify", "--json", "--strict"}, want: `"command":"verify"`},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code := Run(context.Background(), tt.args, &stdout, &stderr)
-			if code != 0 {
-				t.Fatalf("Run(%v) code = %d, stderr = %q", tt.args, code, stderr.String())
-			}
-			if !strings.Contains(stdout.String(), tt.want) {
-				t.Fatalf("stdout = %q, want %q", stdout.String(), tt.want)
-			}
-		})
-	}
-}
-
 func TestGenerateHarnessNoneWritesWiki(t *testing.T) {
 	dir := t.TempDir()
 	runGit(t, dir, "init")
@@ -123,6 +100,66 @@ func TestGenerateHarnessNoneWritesWiki(t *testing.T) {
 		if !strings.Contains(string(content), "main.go") {
 			t.Fatalf("%s = %q, want main.go citation", path, content)
 		}
+	}
+}
+
+func TestVerifyCLIReportsJSONAndStrictExit(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"generate", "--harness", "none"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Run(generate) code = %d, stderr = %q", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"verify", "--json"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Run(verify --json) code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"command": "verify"`) || !strings.Contains(stdout.String(), `"ok": true`) {
+		t.Fatalf("stdout = %q, want verify JSON ok report", stdout.String())
+	}
+
+	brokenPath := filepath.Join(dir, ".personalwiki", "wiki", "broken.md")
+	if err := os.WriteFile(brokenPath, []byte("- `missing.go`\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"verify"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Run(verify) code = %d, want 0; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "file does not exist") {
+		t.Fatalf("stdout = %q, want missing file diagnostic", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"verify", "--strict"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("Run(verify --strict) code = %d, want 1; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "file does not exist") {
+		t.Fatalf("stdout = %q, want missing file diagnostic", stdout.String())
 	}
 }
 

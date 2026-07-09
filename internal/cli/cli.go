@@ -12,6 +12,7 @@ import (
 	"github.com/agentic-tooling/personalwiki/internal/config"
 	"github.com/agentic-tooling/personalwiki/internal/repo"
 	"github.com/agentic-tooling/personalwiki/internal/scanner"
+	"github.com/agentic-tooling/personalwiki/internal/verify"
 	"github.com/agentic-tooling/personalwiki/internal/wiki"
 )
 
@@ -178,10 +179,39 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *jsonOut {
-		fmt.Fprintf(stdout, "{\"command\":\"verify\",\"strict\":%t,\"status\":\"stub\"}\n", *strict)
-		return 0
+	root, err := repo.FindRootFrom(".", os.Getwd)
+	if err != nil {
+		fmt.Fprintf(stderr, "verify: %v\n", err)
+		return 1
 	}
-	fmt.Fprintf(stdout, "verify: stub strict=%t\n", *strict)
+	cfg, err := loadConfig(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "verify: %v\n", err)
+		return 1
+	}
+	report, err := verify.Run(verify.Options{Root: root, Config: cfg})
+	if err != nil {
+		fmt.Fprintf(stderr, "verify: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		content, err := report.JSON()
+		if err != nil {
+			fmt.Fprintf(stderr, "verify: %v\n", err)
+			return 1
+		}
+		if _, err := fmt.Fprintf(stdout, "%s\n", content); err != nil {
+			fmt.Fprintf(stderr, "verify: write report: %v\n", err)
+			return 1
+		}
+	} else {
+		if _, err := fmt.Fprint(stdout, report.Text()); err != nil {
+			fmt.Fprintf(stderr, "verify: write report: %v\n", err)
+			return 1
+		}
+	}
+	if *strict && len(report.Errors) > 0 {
+		return 1
+	}
 	return 0
 }

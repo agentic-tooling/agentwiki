@@ -71,7 +71,7 @@ func QuickstartMarkdown(idx index.Loaded) string {
 			b.WriteString("- No non-test symbols were indexed.\n")
 		} else {
 			for _, symbol := range selected {
-				fmt.Fprintf(&b, "- `%s:%d-%d` - `%s` %s\n", symbol.File, symbol.StartLine, symbol.EndLine, symbol.Name, symbol.Kind)
+				fmt.Fprintf(&b, "- `%s` — `%s` %s (`%s:%d-%d`)\n", symbol.File, symbol.Name, symbol.Kind, symbol.File, symbol.StartLine, symbol.EndLine)
 			}
 			if eligible > 12 {
 				fmt.Fprintf(&b, "- %d more symbols omitted from this view.\n", eligible-12)
@@ -89,7 +89,7 @@ func QuickstartMarkdown(idx index.Loaded) string {
 			if method == "" {
 				method = "ANY"
 			}
-			fmt.Fprintf(&b, "- `%s` `%s` - `%s:%d`", method, route.Path, route.File, route.StartLine)
+			fmt.Fprintf(&b, "- `%s` `%s` - `%s:%d-%d`", method, route.Path, route.File, route.StartLine, route.StartLine)
 			if route.Framework != "" {
 				fmt.Fprintf(&b, " (%s)", route.Framework)
 			}
@@ -292,7 +292,7 @@ func writeSymbols(b *strings.Builder, idx index.Loaded, limit int) {
 		if symbol.Confidence != "" {
 			confidence = fmt.Sprintf(" confidence `%s`", symbol.Confidence)
 		}
-		fmt.Fprintf(b, "- `%s:%d-%d` - `%s` %s%s%s\n", symbol.File, symbol.StartLine, symbol.EndLine, symbol.Name, symbol.Kind, parent, confidence)
+		fmt.Fprintf(b, "- `%s` — `%s` %s%s%s (`%s:%d-%d`)\n", symbol.File, symbol.Name, symbol.Kind, parent, confidence, symbol.File, symbol.StartLine, symbol.EndLine)
 	}
 	if eligible > limit {
 		fmt.Fprintf(b, "- %d more symbols omitted from this view.\n", eligible-limit)
@@ -311,7 +311,7 @@ func writeRoutes(b *strings.Builder, idx index.Loaded) {
 		if method == "" {
 			method = "ANY"
 		}
-		fmt.Fprintf(b, "- `%s` `%s` - `%s:%d`", method, route.Path, route.File, route.StartLine)
+		fmt.Fprintf(b, "- `%s` `%s` - `%s:%d-%d`", method, route.Path, route.File, route.StartLine, route.StartLine)
 		if route.Framework != "" {
 			fmt.Fprintf(b, " (%s)", route.Framework)
 		}

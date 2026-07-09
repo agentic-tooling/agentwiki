@@ -35,12 +35,12 @@ Indexed 3 files, 2 symbols, 1 imports, 1 routes, and 1 config files.
 
 ## Key Symbols
 
-- ` + "`main.go:3-5`" + ` - ` + "`main`" + ` func
-- ` + "`src/routes.ts:4-8`" + ` - ` + "`createRouter`" + ` func
+- ` + "`main.go`" + ` — ` + "`main`" + ` func (` + "`main.go:3-5`" + `)
+- ` + "`src/routes.ts`" + ` — ` + "`createRouter`" + ` func (` + "`src/routes.ts:4-8`" + `)
 
 ## Routes
 
-- ` + "`GET`" + ` ` + "`/users`" + ` - ` + "`src/routes.ts:6`" + ` (express)
+- ` + "`GET`" + ` ` + "`/users`" + ` - ` + "`src/routes.ts:6-6`" + ` (express)
 
 ## Imports
 
@@ -87,12 +87,12 @@ No README summary was found.
 
 ## Key Symbols
 
-- ` + "`main.go:3-5`" + ` - ` + "`main`" + ` func
-- ` + "`src/routes.ts:4-8`" + ` - ` + "`createRouter`" + ` func
+- ` + "`main.go`" + ` — ` + "`main`" + ` func (` + "`main.go:3-5`" + `)
+- ` + "`src/routes.ts`" + ` — ` + "`createRouter`" + ` func (` + "`src/routes.ts:4-8`" + `)
 
 ## Routes
 
-- ` + "`GET`" + ` ` + "`/users`" + ` - ` + "`src/routes.ts:6`" + ` (express)
+- ` + "`GET`" + ` ` + "`/users`" + ` - ` + "`src/routes.ts:6-6`" + ` (express)
 
 ## Generated Artifacts
 
