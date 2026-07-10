@@ -1,0 +1,420 @@
+package verify
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/agentic-tooling/personalwiki/internal/config"
+	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/personalwiki/internal/secrets"
+)
+
+type Options struct {
+	Root   string
+	Config config.Config
+}
+
+type Report struct {
+	Command   string     `json:"command"`
+	WikiDir   string     `json:"wiki_dir"`
+	Pages     int        `json:"pages"`
+	Citations []Citation `json:"citations"`
+	Errors    []Finding  `json:"errors"`
+	Warnings  []Finding  `json:"warnings"`
+	OK        bool       `json:"ok"`
+	IndexHash string     `json:"index_hash,omitempty"`
+}
+
+type Citation struct {
+	Page      string `json:"page"`
+	Line      int    `json:"line"`
+	Raw       string `json:"raw"`
+	File      string `json:"file"`
+	StartLine int    `json:"start_line,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+	Symbol    string `json:"symbol,omitempty"`
+}
+
+type Finding struct {
+	Page     string `json:"page"`
+	Line     int    `json:"line"`
+	File     string `json:"file"`
+	Symbol   string `json:"symbol,omitempty"`
+	Severity string `json:"severity"`
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+}
+
+// symbolCitationRE matches the renderer's symbol-citation line as a single
+// unit: `file` — `Name` <kind/parent/confidence> (`file:start-end`). It
+// captures the leading file (group 1), the symbol name (group 2), and the
+// trailing range's start (group 4) and end (group 5) so the whole line becomes
+// one citation with File + Symbol + StartLine + EndLine, and the trailing
+// `file:start-end` span is not re-parsed as a separate range citation.
+var symbolCitationRE = regexp.MustCompile("`([^`]+)`\\s+—\\s+`([^`]+)`.*\\(`([^`]+):(\\d+)-(\\d+)`\\)")
+
+// Run verifies that every citation in the wiki markdown resolves against the
+// index snapshot. It is a pure function of two inputs: the loaded index
+// (.personalwiki/index/*) and the wiki markdown pages (.personalwiki/wiki/*.md).
+// It never reads a repository SOURCE file — "real source" here means the
+// snapshot the index captured at scan time, so citations are verified against
+// the index, not the live working tree. To detect that the working tree has
+// drifted from the index, run `scan` first (which re-derives the index from
+// current source); verify then confirms the wiki still matches that index.
+// This also makes the secrets-never-read invariant structural: verify has no
+// code path that opens a source file, secret_like or otherwise.
+func Run(opts Options) (Report, error) {
+	cfg := opts.Config
+	if cfg.WikiDir == "" {
+		cfg = config.Default()
+	}
+	wikiDir := filepath.Join(opts.Root, filepath.FromSlash(cfg.WikiDir), "wiki")
+	baseDir := filepath.Join(opts.Root, filepath.FromSlash(cfg.WikiDir))
+	idx, err := index.Load(baseDir)
+	if err != nil {
+		return Report{}, err
+	}
+
+	pages, err := markdownPages(wikiDir)
+	if err != nil {
+		return Report{}, err
+	}
+	report := Report{
+		Command:   "verify",
+		WikiDir:   path.Join(cfg.WikiDir, "wiki"),
+		Pages:     len(pages),
+		OK:        true,
+		IndexHash: idx.State.IndexHash,
+	}
+
+	files := fileRecords(idx.Files)
+	symbols := symbolRecords(idx.Symbols)
+	for _, page := range pages {
+		content, err := os.ReadFile(filepath.Join(wikiDir, filepath.FromSlash(page)))
+		if err != nil {
+			return Report{}, fmt.Errorf("read wiki page %s: %w", page, err)
+		}
+		citations := ParseMarkdown(page, content)
+		report.Citations = append(report.Citations, citations...)
+		for _, citation := range citations {
+			report.checkCitation(citation, files, symbols)
+		}
+	}
+	report.OK = len(report.Errors) == 0
+	return report, nil
+}
+
+// ParseMarkdown extracts citations from a wiki page. Two forms are recognized:
+//
+//   - The symbol-citation line the renderer emits verbatim:
+//     `file` — `Name` kind (`file:start-end`). This is parsed as ONE citation
+//     capturing File + Symbol + StartLine + EndLine, and the entire matched
+//     span (through the trailing range) is marked covered so the range is not
+//     double-counted by the generic pass.
+//   - A generic backtick code-span, which is a citation ONLY when it carries a
+//     `:start-end` line range (e.g. `file.go:10-20`). Bare spans with no range
+//     — import targets, entrypoint/manifest paths, commands, hashes, decorative
+//     identifiers — are deliberately NOT citations.
+func ParseMarkdown(page string, content []byte) []Citation {
+	var citations []Citation
+	lines := bytes.Split(content, []byte("\n"))
+	for i, line := range lines {
+		lineNo := i + 1
+		covered := make([][2]int, 0)
+		for _, match := range symbolCitationRE.FindAllSubmatchIndex(line, -1) {
+			fileRaw := string(line[match[2]:match[3]])
+			symbol := string(line[match[4]:match[5]])
+			startRaw := string(line[match[8]:match[9]])
+			endRaw := string(line[match[10]:match[11]])
+			if citation, ok := parseSymbolCitation(page, lineNo, fileRaw, symbol, startRaw, endRaw); ok {
+				citation.Raw = string(line[match[0]:match[1]])
+				citations = append(citations, citation)
+				covered = append(covered, [2]int{match[0], match[1]})
+			}
+		}
+		for _, span := range codeSpans(line) {
+			if inCovered(span, covered) {
+				continue
+			}
+			raw := string(line[span[0]:span[1]])
+			citation, ok := parseFileCode(page, lineNo, raw[1:len(raw)-1])
+			if !ok || citation.StartLine == 0 {
+				// Only ranged spans are citations; bare backtick spans are not.
+				continue
+			}
+			citation.Raw = raw
+			citations = append(citations, citation)
+		}
+	}
+	return citations
+}
+
+func parseSymbolCitation(page string, line int, fileRaw, symbol, startRaw, endRaw string) (Citation, bool) {
+	if symbol == "" {
+		return Citation{}, false
+	}
+	file, _, _, ok := parseFileRef(fileRaw)
+	if !ok {
+		return Citation{}, false
+	}
+	start, err := strconv.Atoi(startRaw)
+	if err != nil {
+		return Citation{}, false
+	}
+	end, err := strconv.Atoi(endRaw)
+	if err != nil {
+		return Citation{}, false
+	}
+	return Citation{Page: page, Line: line, File: file, Symbol: symbol, StartLine: start, EndLine: end}, true
+}
+
+func parseFileCode(page string, line int, raw string) (Citation, bool) {
+	file, start, end, ok := parseFileRef(raw)
+	if !ok {
+		return Citation{}, false
+	}
+	return Citation{Page: page, Line: line, Raw: "`" + raw + "`", File: file, StartLine: start, EndLine: end}, true
+}
+
+func parseFileRef(raw string) (string, int, int, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.ContainsAny(raw, " \t\r\n*?[]{}") || strings.HasPrefix(raw, "/") {
+		return "", 0, 0, false
+	}
+	file := raw
+	start, end := 0, 0
+	if base, suffix, ok := strings.Cut(raw, ":"); ok {
+		parsedStart, parsedEnd, rangeOK := parseRange(suffix)
+		if !rangeOK {
+			return "", 0, 0, false
+		}
+		file, start, end = base, parsedStart, parsedEnd
+	}
+	if file == "" || strings.HasPrefix(file, "../") || strings.Contains(file, "/../") || strings.HasSuffix(file, "/..") {
+		return "", 0, 0, false
+	}
+	if strings.Contains(file, "://") || !hasCitationFileName(file) {
+		return "", 0, 0, false
+	}
+	cleaned := path.Clean(strings.TrimPrefix(file, "./"))
+	if cleaned == "." || strings.HasPrefix(cleaned, "../") {
+		return "", 0, 0, false
+	}
+	return cleaned, start, end, true
+}
+
+func hasCitationFileName(file string) bool {
+	base := path.Base(file)
+	if strings.Contains(base, ".") {
+		return true
+	}
+	switch strings.ToLower(base) {
+	case "makefile", "justfile", "dockerfile":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseRange(raw string) (int, int, bool) {
+	startRaw, endRaw, ok := strings.Cut(raw, "-")
+	if !ok || startRaw == "" || endRaw == "" {
+		return 0, 0, false
+	}
+	start, err := strconv.Atoi(startRaw)
+	if err != nil {
+		return 0, 0, false
+	}
+	end, err := strconv.Atoi(endRaw)
+	if err != nil {
+		return 0, 0, false
+	}
+	return start, end, true
+}
+
+func codeSpans(line []byte) [][2]int {
+	var spans [][2]int
+	for i := 0; i < len(line); i++ {
+		if line[i] != '`' {
+			continue
+		}
+		start := i
+		i++
+		for i < len(line) && line[i] != '`' {
+			i++
+		}
+		if i < len(line) {
+			spans = append(spans, [2]int{start, i + 1})
+		}
+	}
+	return spans
+}
+
+func inCovered(span [2]int, covered [][2]int) bool {
+	for _, item := range covered {
+		if span[0] >= item[0] && span[1] <= item[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// checkCitation validates a single citation against the index snapshot ONLY.
+// It never opens a source file — file existence, line bounds, generated/vendor
+// kind, and symbol presence/overlap are all judged against the loaded index
+// (files.jsonl / symbols.jsonl). "real source" is therefore the indexed
+// snapshot; run `scan` first if you need the index to reflect current source.
+//
+// Secrets-never-read is enforced structurally (nothing here reads a file) and
+// defensively: a citation whose file is a secret_like index record — or whose
+// path matches secrets.IsSecretLike even absent from the index — is reported as
+// secret_file and no further (line/symbol) information is derived from it.
+func (report *Report) checkCitation(citation Citation, files map[string]index.FileRecord, symbols map[string][]index.SymbolRecord) {
+	record, inIndex := files[citation.File]
+	if secrets.IsSecretLike(citation.File) || (inIndex && (record.Kind == index.FileKindSecretLike || record.SecretLike)) {
+		report.addError(citation, "secret_file", "citation points to a secret_like file")
+		return
+	}
+	if !inIndex {
+		report.addError(citation, "file_missing", "file is not in the index")
+		return
+	}
+	if record.Kind == index.FileKindGenerated || record.Kind == index.FileKindVendor {
+		report.addWarning(citation, "unsupported_file_kind", fmt.Sprintf("citation points to %s file", record.Kind))
+	}
+
+	if citation.StartLine != 0 {
+		switch {
+		case record.Lines == 0:
+			report.addWarning(citation, "unknown_line_count", "file line count is unknown in the index; skipping range bounds")
+		case !rangeInBounds(citation.StartLine, citation.EndLine, record.Lines):
+			report.addError(citation, "range_out_of_bounds", fmt.Sprintf("line range %d-%d is outside 1-%d", citation.StartLine, citation.EndLine, record.Lines))
+		}
+	}
+
+	if citation.Symbol == "" {
+		return
+	}
+	matching := symbols[citation.File]
+	found := false
+	overlaps := citation.StartLine == 0
+	for _, symbol := range matching {
+		if symbol.Name != citation.Symbol {
+			continue
+		}
+		found = true
+		if citation.StartLine == 0 || rangesOverlap(citation.StartLine, citation.EndLine, symbol.StartLine, symbol.EndLine) {
+			overlaps = true
+			break
+		}
+	}
+	if !found {
+		report.addError(citation, "symbol_missing", "symbol does not exist in symbols.jsonl for file")
+		return
+	}
+	if !overlaps {
+		report.addWarning(citation, "symbol_range_mismatch", "symbol exists but does not overlap cited line range")
+	}
+}
+
+func rangeInBounds(start, end, lineCount int) bool {
+	return start >= 1 && start <= end && end <= lineCount
+}
+
+func rangesOverlap(aStart, aEnd, bStart, bEnd int) bool {
+	return aStart <= bEnd && bStart <= aEnd
+}
+
+func (report *Report) addError(citation Citation, code, message string) {
+	report.Errors = append(report.Errors, finding(citation, "error", code, message))
+}
+
+func (report *Report) addWarning(citation Citation, code, message string) {
+	report.Warnings = append(report.Warnings, finding(citation, "warning", code, message))
+}
+
+func finding(citation Citation, severity, code, message string) Finding {
+	return Finding{
+		Page:     citation.Page,
+		Line:     citation.Line,
+		File:     citation.File,
+		Symbol:   citation.Symbol,
+		Severity: severity,
+		Code:     code,
+		Message:  message,
+	}
+}
+
+func fileRecords(files []index.FileRecord) map[string]index.FileRecord {
+	records := make(map[string]index.FileRecord, len(files))
+	for _, file := range files {
+		records[file.Path] = file
+	}
+	return records
+}
+
+func symbolRecords(symbols []index.SymbolRecord) map[string][]index.SymbolRecord {
+	records := make(map[string][]index.SymbolRecord)
+	for _, symbol := range symbols {
+		records[symbol.File] = append(records[symbol.File], symbol)
+	}
+	return records
+}
+
+func markdownPages(wikiDir string) ([]string, error) {
+	var pages []string
+	err := filepath.WalkDir(wikiDir, func(absPath string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if strings.ToLower(filepath.Ext(entry.Name())) != ".md" {
+			return nil
+		}
+		rel, err := filepath.Rel(wikiDir, absPath)
+		if err != nil {
+			return err
+		}
+		pages = append(pages, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(pages)
+	return pages, nil
+}
+
+func (report Report) Text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "verify: checked %d citations in %d pages\n", len(report.Citations), report.Pages)
+	if len(report.Errors) > 0 {
+		b.WriteString("errors:\n")
+		for _, finding := range report.Errors {
+			fmt.Fprintf(&b, "- %s:%d: %s: %s\n", finding.Page, finding.Line, finding.File, finding.Message)
+		}
+	}
+	if len(report.Warnings) > 0 {
+		b.WriteString("warnings:\n")
+		for _, finding := range report.Warnings {
+			fmt.Fprintf(&b, "- %s:%d: %s: %s\n", finding.Page, finding.Line, finding.File, finding.Message)
+		}
+	}
+	fmt.Fprintf(&b, "verify: %d errors, %d warnings\n", len(report.Errors), len(report.Warnings))
+	return b.String()
+}
+
+func (report Report) JSON() ([]byte, error) {
+	return json.MarshalIndent(report, "", "  ")
+}

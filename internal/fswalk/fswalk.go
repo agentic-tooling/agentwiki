@@ -1,6 +1,7 @@
 package fswalk
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -74,12 +75,13 @@ func Walk(opts Options) (Result, error) {
 			record.Hash = ""
 			record.Language = ""
 		} else if info.Size() <= opts.Config.MaxFileBytes {
-			hash, err := hashFile(absPath, openFile)
+			hash, lines, err := hashFile(absPath, openFile)
 			if err != nil {
 				result.Errors = append(result.Errors, index.IndexError{File: repoPath, Stage: "walk", Detail: err.Error()})
 				return nil
 			}
 			record.Hash = hash
+			record.Lines = lines
 		}
 		result.Files = append(result.Files, record)
 		if record.Language != "" {
@@ -175,17 +177,46 @@ func matchSegments(pattern, name []string) bool {
 	return len(name) == 0
 }
 
-func hashFile(absPath string, openFile func(string) (*os.File, error)) (string, error) {
+// hashFile streams the file exactly once, feeding every byte to the sha256 hash
+// while counting lines in the same pass. Lines follows 1-based inclusive
+// citation semantics: count('\n') plus one when the file is non-empty and its
+// last byte is not a newline; an empty file is 0. Streaming (rather than
+// slurping) keeps large files off the heap and guarantees the hash sees the
+// same bytes as before this line-counting was added.
+func hashFile(absPath string, openFile func(string) (*os.File, error)) (string, int, error) {
 	file, err := openFile(absPath)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer file.Close()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
+	buf := make([]byte, 32*1024)
+	newlines := 0
+	nonEmpty := false
+	var lastByte byte
+	for {
+		n, readErr := file.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if _, err := hash.Write(chunk); err != nil {
+				return "", 0, err
+			}
+			newlines += bytes.Count(chunk, []byte{'\n'})
+			lastByte = chunk[n-1]
+			nonEmpty = true
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", 0, readErr
+		}
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	lines := newlines
+	if nonEmpty && lastByte != '\n' {
+		lines++
+	}
+	return hex.EncodeToString(hash.Sum(nil)), lines, nil
 }
 
 func classify(repoPath string) index.FileRecord {
