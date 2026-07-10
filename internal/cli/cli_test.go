@@ -103,6 +103,77 @@ func TestGenerateHarnessNoneWritesWiki(t *testing.T) {
 	}
 }
 
+func TestGenerateClaudeUsesFakeCLIAndWritesArchitecture(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeBin := filepath.Join(t.TempDir(), "claude")
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "claude fake 1.0"
+  exit 0
+fi
+if [ "$1" = "-p" ]; then
+  case "$2" in
+    *"Do NOT read secrets"*) ;;
+    *) echo "missing prompt contract" >&2; exit 2 ;;
+  esac
+  printf '%s\n' '{"type":"result","result":"# Architecture\n\n## Summary\n\nThe entrypoint is ` + "`main.go:1-3`" + `.\n"}'
+  exit 0
+fi
+echo "unexpected args: $*" >&2
+exit 2
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(fakeBin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"init", "--harness", "claude"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Run(init --harness claude) code = %d, stdout = %q stderr = %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"generate"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Run(generate with configured claude) code = %d, stdout = %q stderr = %q", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "architecture.md") {
+		t.Fatalf("stdout = %q, want architecture page", stdout.String())
+	}
+	page, err := os.ReadFile(filepath.Join(dir, ".personalwiki", "wiki", "architecture.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), "`main.go:1-3`") {
+		t.Fatalf("architecture page = %q, want fake claude citation", page)
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, ".personalwiki", "runs", "*", "result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 1 {
+		t.Fatalf("run result matches = %v, want one result", matches)
+	}
+}
+
 func TestVerifyCLIReportsJSONAndStrictExit(t *testing.T) {
 	dir := t.TempDir()
 	runGit(t, dir, "init")
