@@ -110,13 +110,16 @@ func TestGenerateClaudeUsesFakeCLIAndWritesArchitecture(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeBin := filepath.Join(t.TempDir(), "claude")
+	// The prompt is delivered via STDIN (not argv), so the fake reads it with cat
+	// and asserts the contract there rather than in $2.
 	script := `#!/bin/sh
 if [ "$1" = "--version" ]; then
   echo "claude fake 1.0"
   exit 0
 fi
 if [ "$1" = "-p" ]; then
-  case "$2" in
+  prompt=$(cat)
+  case "$prompt" in
     *"Do NOT read secrets"*) ;;
     *) echo "missing prompt contract" >&2; exit 2 ;;
   esac

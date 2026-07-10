@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/agentic-tooling/personalwiki/internal/harness"
 	"github.com/agentic-tooling/personalwiki/internal/index"
 	"github.com/agentic-tooling/personalwiki/internal/render"
+	"github.com/agentic-tooling/personalwiki/internal/secrets"
+	"github.com/agentic-tooling/personalwiki/internal/verify"
 )
 
 const ArchitecturePage = "architecture.md"
@@ -73,6 +76,13 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 		}
 		return GenerateResult{}, fmt.Errorf("%s harness: %w", opts.Harness.Name(), runErr)
 	}
+	// Ordering/semantics: architecture.md is written ONLY after
+	// validateHarnessMarkdown passes. That validator is a superset of what the
+	// CLI's post-generation `verify` checks (same citation grammar, plus
+	// fail-closed range parsing), so a validated page cannot subsequently be
+	// flagged by verify — the post-`verify` step is redundant defense, not the
+	// gate. On any validation failure the page is not written; only the (redacted)
+	// run record is persisted.
 	if err := validateHarnessMarkdown(ArchitecturePage, result.Markdown, idx); err != nil {
 		if _, writeErr := harness.WriteRun(baseDir, req, result, err, started); writeErr != nil {
 			return GenerateResult{}, writeErr
@@ -154,6 +164,18 @@ func sortedLanguageLines(languages map[string]int) []string {
 	return lines
 }
 
+// validateHarnessMarkdown gates a harness page before it is written. It is a
+// SUPERSET of what internal/verify checks: it parses the same citation grammar
+// (both bare ranged `file:start-end` spans and the renderer's symbol-citation
+// form) via verify.ParseMarkdown, then applies verify's error-level checks
+// (secret file, file-not-in-index, out-of-bounds range, missing symbol). If this
+// passes, verify.Run cannot report an error on the page.
+//
+// Fail-closed range parsing: verify silently IGNORES a citation whose line
+// numbers do not parse (e.g. an overflowing 20-digit number wrapping into range),
+// which would let a fabricated span slip past both verify and a naive validator.
+// So before delegating to verify's parser this rejects any ranged-citation span
+// whose numbers are not valid ints — the page is rejected, not skipped.
 func validateHarnessMarkdown(page, markdown string, idx index.Loaded) error {
 	trimmed := strings.TrimSpace(markdown)
 	if trimmed == "" {
@@ -162,35 +184,71 @@ func validateHarnessMarkdown(page, markdown string, idx index.Loaded) error {
 	if strings.HasPrefix(trimmed, "```") {
 		return errors.New("harness returned fenced markdown instead of raw page markdown")
 	}
-	matches := rangedCitationRE.FindAllStringSubmatch(trimmed, -1)
-	if len(matches) == 0 {
+	if err := rejectUnparseableRanges(page, trimmed); err != nil {
+		return err
+	}
+	citations := verify.ParseMarkdown(page, []byte(trimmed))
+	if len(citations) == 0 {
 		return errors.New("harness markdown contains no verifiable citations")
 	}
 	files := make(map[string]index.FileRecord, len(idx.Files))
 	for _, file := range idx.Files {
 		files[file.Path] = file
 	}
-	for _, match := range matches {
-		file := match[1]
-		start, end := atoi(match[2]), atoi(match[3])
-		record, ok := files[file]
-		if !ok {
-			return fmt.Errorf("%s cites %s, which is not in the index", page, file)
-		}
-		if record.SecretLike {
-			return fmt.Errorf("%s cites secret-like file %s", page, file)
-		}
-		if record.Lines > 0 && (start < 1 || start > end || end > record.Lines) {
-			return fmt.Errorf("%s cites %s:%d-%d outside indexed line bounds 1-%d", page, file, start, end, record.Lines)
+	symbols := make(map[string][]index.SymbolRecord)
+	for _, symbol := range idx.Symbols {
+		symbols[symbol.File] = append(symbols[symbol.File], symbol)
+	}
+	for _, citation := range citations {
+		if err := validateCitation(page, citation, files, symbols); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func atoi(value string) int {
-	n := 0
-	for _, ch := range value {
-		n = n*10 + int(ch-'0')
+// rejectUnparseableRanges fails closed on any `file:start-end` span whose numbers
+// are not valid ints (overflow, garbage), mirroring finding #1: verify would drop
+// such a span silently, so the validator must reject the whole page here.
+func rejectUnparseableRanges(page, markdown string) error {
+	for _, match := range rangedCitationRE.FindAllStringSubmatch(markdown, -1) {
+		if _, err := strconv.Atoi(match[2]); err != nil {
+			return fmt.Errorf("%s cites %s with unparseable start line %q", page, match[1], match[2])
+		}
+		if _, err := strconv.Atoi(match[3]); err != nil {
+			return fmt.Errorf("%s cites %s with unparseable end line %q", page, match[1], match[3])
+		}
 	}
-	return n
+	return nil
+}
+
+// validateCitation mirrors the ERROR-level checks in verify.checkCitation so the
+// validator stays a superset (verify's warnings — generated/vendor kind, unknown
+// line count, symbol range mismatch — are intentionally not rejections here).
+func validateCitation(page string, citation verify.Citation, files map[string]index.FileRecord, symbols map[string][]index.SymbolRecord) error {
+	record, inIndex := files[citation.File]
+	if secrets.IsSecretLike(citation.File) || (inIndex && (record.Kind == index.FileKindSecretLike || record.SecretLike)) {
+		return fmt.Errorf("%s cites secret-like file %s", page, citation.File)
+	}
+	if !inIndex {
+		return fmt.Errorf("%s cites %s, which is not in the index", page, citation.File)
+	}
+	if citation.StartLine != 0 && record.Lines > 0 {
+		if citation.StartLine < 1 || citation.StartLine > citation.EndLine || citation.EndLine > record.Lines {
+			return fmt.Errorf("%s cites %s:%d-%d outside indexed line bounds 1-%d", page, citation.File, citation.StartLine, citation.EndLine, record.Lines)
+		}
+	}
+	if citation.Symbol != "" {
+		found := false
+		for _, symbol := range symbols[citation.File] {
+			if symbol.Name == citation.Symbol {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("%s cites symbol %q, which is not in the index for %s", page, citation.Symbol, citation.File)
+		}
+	}
+	return nil
 }

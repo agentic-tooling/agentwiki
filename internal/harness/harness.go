@@ -54,13 +54,22 @@ type CommandResult struct {
 	Stderr   string
 }
 
+// CommandRunner runs an external command. stdin, when non-empty, is fed to the
+// process's standard input; it carries data (such as the generation prompt) that
+// is deliberately kept OUT of argv so it never hits the OS argv length cap
+// (Linux MAX_ARG_STRLEN = 128 KB) and is not recorded in the run's argv.
 type CommandRunner interface {
-	Run(ctx context.Context, dir, name string, args []string, timeout time.Duration) (CommandResult, error)
+	Run(ctx context.Context, dir, name string, args []string, stdin string, timeout time.Duration) (CommandResult, error)
 }
+
+// waitDelay bounds how long cmd.Wait blocks after the context is cancelled and
+// the process group has been signalled, so a lingering grandchild holding the
+// captured stdout/stderr pipe cannot keep Run blocked past the deadline.
+const waitDelay = 10 * time.Second
 
 type ExecRunner struct{}
 
-func (ExecRunner) Run(ctx context.Context, dir, name string, args []string, timeout time.Duration) (CommandResult, error) {
+func (ExecRunner) Run(ctx context.Context, dir, name string, args []string, stdin string, timeout time.Duration) (CommandResult, error) {
 	if timeout <= 0 {
 		timeout = defaultDetectTimeout
 	}
@@ -69,6 +78,13 @@ func (ExecRunner) Run(ctx context.Context, dir, name string, args []string, time
 
 	cmd := exec.CommandContext(runCtx, name, args...)
 	cmd.Dir = dir
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	// On cancel, kill the whole process group (Node's `claude` spawns children)
+	// and cap the post-cancel wait so captured pipes cannot wedge Run.
+	cmd.WaitDelay = waitDelay
+	setProcessGroup(cmd)
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

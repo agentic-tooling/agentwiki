@@ -11,6 +11,23 @@ import (
 
 const claudeCommand = "claude"
 
+// claudeGenerateArgs is the argv for a generation run. The prompt is delivered
+// via STDIN (not argv) to avoid the OS argv length cap, so it is absent here.
+//
+// Tool-restriction flags enforce the trust boundary (see Generate): the task is
+// pure text generation from the prompt's index excerpt, so the agent must not
+// touch the filesystem or run commands.
+//   - `--tools ""` disables every built-in tool (Read/Write/Edit/Bash/Glob/Grep/
+//     WebFetch/WebSearch/Task); the agent cannot read a repo secret or exec.
+//   - `--strict-mcp-config` (with no `--mcp-config`) loads zero MCP servers, so
+//     restriction does not depend on the caller's ambient MCP configuration.
+//
+// Verified live: with these flags `claude` cannot read a file placed in its cwd
+// yet still returns valid page markdown.
+func claudeGenerateArgs() []string {
+	return []string{"-p", "--output-format", "json", "--tools", "", "--strict-mcp-config"}
+}
+
 type Claude struct {
 	Runner CommandRunner
 }
@@ -25,7 +42,7 @@ func (Claude) Name() string {
 
 func (h Claude) Detect(ctx context.Context) (Info, error) {
 	runner := h.runner()
-	result, err := runner.Run(ctx, "", claudeCommand, []string{"--version"}, defaultDetectTimeout)
+	result, err := runner.Run(ctx, "", claudeCommand, []string{"--version"}, "", defaultDetectTimeout)
 	info := Info{
 		Name:    h.Name(),
 		Command: claudeCommand,
@@ -41,14 +58,24 @@ func (h Claude) Detect(ctx context.Context) (Info, error) {
 	return info, nil
 }
 
+// Generate runs the installed `claude` CLI to produce one wiki page.
+//
+// Trust boundary: the CLI's output is treated as UNTRUSTED. The prompt is the
+// only source of truth handed to the agent (an index excerpt with secret_like
+// files already elided), it is delivered via STDIN, and the agent runs with all
+// tools disabled (see claudeGenerateArgs) so it cannot read the filesystem, run
+// commands, or reach the network. The returned markdown is validated against the
+// index before it is ever written to the wiki (see wiki.validateHarnessMarkdown).
 func (h Claude) Generate(ctx context.Context, req RunRequest) (RunResult, error) {
 	runner := h.runner()
-	args := []string{"-p", req.Prompt, "--output-format", "json"}
+	args := claudeGenerateArgs()
 	workDir := req.WorkDir
 	if workDir == "" {
 		workDir = req.RepoRoot
 	}
-	result, err := runner.Run(ctx, workDir, claudeCommand, args, req.Timeout)
+	// The prompt goes via STDIN, never argv, so it is not subject to the OS argv
+	// length cap and is not recorded in the run's argv (it is saved to prompt.md).
+	result, err := runner.Run(ctx, workDir, claudeCommand, args, req.Prompt, req.Timeout)
 	run := RunResult{
 		Harness:  h.Name(),
 		Page:     req.Page,
@@ -57,7 +84,7 @@ func (h Claude) Generate(ctx context.Context, req RunRequest) (RunResult, error)
 		Stderr:   result.Stderr,
 		Raw:      strings.TrimSpace(result.Stdout),
 		Command:  claudeCommand,
-		Args:     []string{"-p", "<prompt>", "--output-format", "json"},
+		Args:     args,
 	}
 	if err != nil {
 		return run, err
