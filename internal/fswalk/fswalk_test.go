@@ -1,6 +1,68 @@
 package fswalk
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/agentic-tooling/personalwiki/internal/config"
+	"github.com/agentic-tooling/personalwiki/internal/index"
+)
+
+// TestWalkCountsLines verifies FileRecord.Lines is computed in the same
+// streaming pass as the hash and follows 1-based inclusive citation semantics:
+// trailing-newline and no-trailing-newline files count the same, an empty file
+// is 0, and a secret-like file is never opened and carries Lines == 0.
+func TestWalkCountsLines(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("trailing.go", "package a\nfunc F() {}\n")
+	write("notrailing.go", "package a\nfunc F() {}")
+	write("oneline.go", "x")
+	write("empty.go", "")
+	write(".env", "TOKEN=abc\nAPI=def\n")
+
+	secretOpened := false
+	openFile := func(path string) (*os.File, error) {
+		if filepath.Base(path) == ".env" {
+			secretOpened = true
+		}
+		return os.Open(path)
+	}
+
+	result, err := Walk(Options{Root: root, Config: config.Default(), OpenFile: openFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secretOpened {
+		t.Fatal("Walk opened a secret-like file")
+	}
+
+	byPath := map[string]index.FileRecord{}
+	for _, file := range result.Files {
+		byPath[file.Path] = file
+	}
+	for name, want := range map[string]int{
+		"trailing.go":   2,
+		"notrailing.go": 2,
+		"oneline.go":    1,
+		"empty.go":      0,
+	} {
+		if got := byPath[name].Lines; got != want {
+			t.Fatalf("%s Lines = %d, want %d", name, got, want)
+		}
+	}
+
+	env := byPath[".env"]
+	if env.Lines != 0 || env.Hash != "" || !env.SecretLike || env.Kind != index.FileKindSecretLike {
+		t.Fatalf(".env record = %#v, want Lines=0, empty hash, secret_like", env)
+	}
+}
 
 func TestMatchGlob(t *testing.T) {
 	tests := []struct {

@@ -15,28 +15,30 @@ import (
 	"github.com/agentic-tooling/personalwiki/internal/wiki"
 )
 
+// TestParseMarkdownCitations feeds ACTUAL renderer output lines (not synthetic
+// forms) and asserts: exactly one citation per symbol line capturing
+// File+Symbol+range, range citations from route lines, and NO citations from
+// bare backtick spans — import targets, file-list entries, commands, hashes,
+// and globs are all non-citations.
 func TestParseMarkdownCitations(t *testing.T) {
 	content := []byte(strings.Join([]string{
-		"- `main.go` file citation",
-		"- `internal/app/server.go:3-9` range citation",
-		"- `internal/app/server.go` — `NewServer` symbol citation",
-		"- `internal/app/server.go:3-9` — `NewServer` ranged symbol citation",
-		"- `Makefile` and `Dockerfile:1-2` are known extensionless file citations",
+		"- `internal/app/server.go` — `NewServer` func (`internal/app/server.go:3-9`)",
+		"- `routes.ts` — `list` method parent `Users` confidence `low` (`routes.ts:4-4`)",
+		"- `GET` `/users` - `routes.ts:12-12` (express)",
+		"- `main.go` imports `gopkg.in/yaml.v3`",
+		"- `main.go` - source file (go)",
 		"- `go build ./...` command, `abc123` hash, and `.personalwiki/index/*.jsonl` glob are not citations",
 		"- `README` is not treated as a citation just because it is backticked",
 	}, "\n"))
 
-	citations := ParseMarkdown("quickstart.md", content)
+	citations := ParseMarkdown("source-map.md", content)
 
-	if len(citations) != 6 {
-		t.Fatalf("ParseMarkdown() returned %d citations, want 6: %#v", len(citations), citations)
+	if len(citations) != 3 {
+		t.Fatalf("ParseMarkdown() returned %d citations, want 3: %#v", len(citations), citations)
 	}
-	assertCitation(t, citations[0], "main.go", 0, 0, "")
-	assertCitation(t, citations[1], "internal/app/server.go", 3, 9, "")
-	assertCitation(t, citations[2], "internal/app/server.go", 0, 0, "NewServer")
-	assertCitation(t, citations[3], "internal/app/server.go", 3, 9, "NewServer")
-	assertCitation(t, citations[4], "Makefile", 0, 0, "")
-	assertCitation(t, citations[5], "Dockerfile", 1, 2, "")
+	assertCitation(t, citations[0], "internal/app/server.go", 3, 9, "NewServer")
+	assertCitation(t, citations[1], "routes.ts", 4, 4, "list")
+	assertCitation(t, citations[2], "routes.ts", 12, 12, "")
 }
 
 func TestRunCleanGeneratedWikiPasses(t *testing.T) {
@@ -56,6 +58,18 @@ func TestRunCleanGeneratedWikiPasses(t *testing.T) {
 	if len(report.Citations) == 0 {
 		t.Fatal("clean generated wiki had no citations")
 	}
+
+	// Guard finding 1's regression input is actually present: the generated wiki
+	// must contain the dotted import target, which must NOT be a citation.
+	sourceMap := readWikiPage(t, root, "source-map.md")
+	if !strings.Contains(sourceMap, "imports `gopkg.in/yaml.v3`") {
+		t.Fatalf("source-map.md missing dotted import target; regression input absent:\n%s", sourceMap)
+	}
+	for _, citation := range report.Citations {
+		if citation.File == "gopkg.in/yaml.v3" || citation.File == "yaml.v3" {
+			t.Fatalf("import target parsed as a citation: %#v", citation)
+		}
+	}
 }
 
 func TestRunReportsBrokenCitations(t *testing.T) {
@@ -63,9 +77,9 @@ func TestRunReportsBrokenCitations(t *testing.T) {
 	writeFile(t, root, ".personalwiki/wiki/broken.md", strings.Join([]string{
 		"# Broken",
 		"",
-		"- Missing file: `missing.go`",
+		"- Missing file: `missing.go:1-2`",
 		"- Bad range: `main.go:1-99`",
-		"- Missing symbol: `main.go` — `MissingSymbol`",
+		"- Missing symbol: `main.go` — `MissingSymbol` func (`main.go:1-1`)",
 	}, "\n"))
 
 	report, err := Run(Options{Root: root, Config: config.Default()})
@@ -76,6 +90,48 @@ func TestRunReportsBrokenCitations(t *testing.T) {
 	assertFindingCode(t, report.Errors, "file_missing")
 	assertFindingCode(t, report.Errors, "range_out_of_bounds")
 	assertFindingCode(t, report.Errors, "symbol_missing")
+	if report.OK {
+		t.Fatalf("report.OK = true, want false: %#v", report)
+	}
+}
+
+// TestRunReportsSecretFileCitation covers the secrets-never-read invariant:
+// a wiki page cites an indexed secret_like .env with a line range, and verify
+// must flag it secret_file, derive no line information from it (no
+// range_out_of_bounds leak), and — structurally — never open the file.
+func TestRunReportsSecretFileCitation(t *testing.T) {
+	root := fixtureRepo(t)
+	writeFile(t, root, ".env", "TOKEN=super-secret\nAPI_KEY=abcdef\n")
+	secretOpened := false
+	openFile := func(name string) (*os.File, error) {
+		if filepath.Base(name) == ".env" {
+			secretOpened = true
+		}
+		return os.Open(name)
+	}
+	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: config.Default(), OpenFile: openFile}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, ".personalwiki/wiki/handedit.md", strings.Join([]string{
+		"# Hand edited",
+		"",
+		"- Secret: `.env:1-99`",
+	}, "\n"))
+
+	report, err := Run(Options{Root: root, Config: config.Default()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secretOpened {
+		t.Fatal("a secret-like file was opened during scan/verify")
+	}
+
+	assertFindingCode(t, report.Errors, "secret_file")
+	for _, finding := range report.Errors {
+		if finding.File == ".env" && finding.Code == "range_out_of_bounds" {
+			t.Fatalf("verify leaked line information for a secret file: %#v", finding)
+		}
+	}
 	if report.OK {
 		t.Fatalf("report.OK = true, want false: %#v", report)
 	}
@@ -98,23 +154,6 @@ func TestRunChecksGeneratedSymbolCitations(t *testing.T) {
 	}
 }
 
-func TestRunChecksGeneratedExtensionlessFileCitations(t *testing.T) {
-	root := fixtureRepo(t)
-	if err := os.Remove(filepath.Join(root, "Makefile")); err != nil {
-		t.Fatal(err)
-	}
-
-	report, err := Run(Options{Root: root, Config: config.Default()})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	assertFindingCode(t, report.Errors, "file_missing")
-	if report.OK {
-		t.Fatalf("report.OK = true, want false: %#v", report)
-	}
-}
-
 func TestRunWarnsForGeneratedVendorAndSymbolRangeMismatch(t *testing.T) {
 	root := fixtureRepo(t)
 	writeFile(t, root, "generated.pb.go", "package main\n\nfunc GeneratedThing() {}\n")
@@ -125,9 +164,9 @@ func TestRunWarnsForGeneratedVendorAndSymbolRangeMismatch(t *testing.T) {
 	writeFile(t, root, ".personalwiki/wiki/warnings.md", strings.Join([]string{
 		"# Warnings",
 		"",
-		"- Generated: `generated.pb.go`",
-		"- Vendor: `vendor/lib/lib.go`",
-		"- Mismatch: `main.go:1-1` — `main`",
+		"- Generated: `generated.pb.go:1-1`",
+		"- Vendor: `vendor/lib/lib.go:1-1`",
+		"- Mismatch: `main.go` — `main` func (`main.go:1-1`)",
 	}, "\n"))
 
 	report, err := Run(Options{Root: root, Config: config.Default()})
@@ -142,13 +181,17 @@ func TestRunWarnsForGeneratedVendorAndSymbolRangeMismatch(t *testing.T) {
 	assertFindingCode(t, report.Warnings, "symbol_range_mismatch")
 }
 
+// fixtureRepo scans and generates a clean no-harness wiki. Its main.go
+// deliberately imports a dotted target (gopkg.in/yaml.v3) so the wiki's Imports
+// section is non-empty — the exact input finding 1 regressed on, where an
+// import target with a dotted basename was misparsed as a file citation.
 func fixtureRepo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	runGit(t, root, "init")
 	writeFile(t, root, "go.mod", "module example.com/app\n\ngo 1.25.0\n")
 	writeFile(t, root, "Makefile", "test:\n\tgo test ./...\n")
-	writeFile(t, root, "main.go", "package main\n\nfunc main() {}\n")
+	writeFile(t, root, "main.go", "package main\n\nimport (\n\t\"fmt\"\n\n\t\"gopkg.in/yaml.v3\"\n)\n\nfunc main() {\n\tfmt.Println(yaml.Version)\n}\n")
 	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: config.Default()}); err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +199,15 @@ func fixtureRepo(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+func readWikiPage(t *testing.T, root, page string) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(root, ".personalwiki", "wiki", filepath.FromSlash(page)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
 }
 
 func rewriteSymbols(t *testing.T, root string, symbols []index.SymbolRecord) {

@@ -139,7 +139,7 @@ func TestVerifyCLIReportsJSONAndStrictExit(t *testing.T) {
 	}
 
 	brokenPath := filepath.Join(dir, ".personalwiki", "wiki", "broken.md")
-	if err := os.WriteFile(brokenPath, []byte("- `missing.go`\n"), 0o644); err != nil {
+	if err := os.WriteFile(brokenPath, []byte("- `missing.go:1-2`\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stdout.Reset()
@@ -148,7 +148,7 @@ func TestVerifyCLIReportsJSONAndStrictExit(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("Run(verify) code = %d, want 0; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "file does not exist") {
+	if !strings.Contains(stdout.String(), "file is not in the index") {
 		t.Fatalf("stdout = %q, want missing file diagnostic", stdout.String())
 	}
 
@@ -158,7 +158,7 @@ func TestVerifyCLIReportsJSONAndStrictExit(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("Run(verify --strict) code = %d, want 1; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "file does not exist") {
+	if !strings.Contains(stdout.String(), "file is not in the index") {
 		t.Fatalf("stdout = %q, want missing file diagnostic", stdout.String())
 	}
 }
