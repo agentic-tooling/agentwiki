@@ -1,0 +1,47 @@
+package harness
+
+import "context"
+
+const codexCommand = "codex"
+
+func codexGenerateArgs() []string {
+	return []string{
+		"exec",
+		"--sandbox", "read-only",
+		"--ephemeral",
+		"--ignore-user-config",
+		"--ignore-rules",
+		"--disable", "shell_tool",
+		"--color", "never",
+		"-",
+	}
+}
+
+type Codex struct {
+	Runner CommandRunner
+}
+
+func NewCodex() Codex {
+	return Codex{Runner: ExecRunner{}}
+}
+
+func (Codex) Name() string {
+	return "codex"
+}
+
+func (h Codex) Detect(ctx context.Context) (Info, error) {
+	return h.adapter().detect(ctx)
+}
+
+func (h Codex) Generate(ctx context.Context, req RunRequest) (RunResult, error) {
+	return h.adapter().generate(ctx, req)
+}
+
+func (h Codex) adapter() stdoutAdapter {
+	return stdoutAdapter{
+		name:    h.Name(),
+		command: codexCommand,
+		args:    codexGenerateArgs(),
+		runner:  h.Runner,
+	}
+}

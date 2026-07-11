@@ -19,7 +19,7 @@ func TestExecRunnerTimeoutReturnsContextErrorWithoutHanging(t *testing.T) {
 		t.Skip("sleep not available")
 	}
 	start := time.Now()
-	_, err := ExecRunner{}.Run(context.Background(), "", "sleep", []string{"30"}, "", 200*time.Millisecond)
+	_, err := ExecRunner{}.Run(context.Background(), "", "sleep", []string{"30"}, nil, "", 200*time.Millisecond)
 	if err == nil {
 		t.Fatal("Run returned nil error, want context deadline exceeded")
 	}
@@ -213,16 +213,19 @@ type fakeRunner struct {
 	calls   []string
 	stdins  []string
 	args    [][]string
+	envs    [][]string
+	errs    map[string]error
 }
 
-func (r *fakeRunner) Run(_ context.Context, _ string, name string, args []string, stdin string, _ time.Duration) (CommandResult, error) {
+func (r *fakeRunner) Run(_ context.Context, _ string, name string, args, env []string, stdin string, _ time.Duration) (CommandResult, error) {
 	call := name + " " + strings.Join(args, " ")
 	r.calls = append(r.calls, call)
 	r.stdins = append(r.stdins, stdin)
 	r.args = append(r.args, append([]string(nil), args...))
+	r.envs = append(r.envs, append([]string(nil), env...))
 	result, ok := r.results[call]
 	if !ok {
 		return CommandResult{ExitCode: 127}, errors.New("unexpected command: " + call)
 	}
-	return result, nil
+	return result, r.errs[call]
 }

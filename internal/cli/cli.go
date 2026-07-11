@@ -155,15 +155,15 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	switch selectedHarness {
 	case "none":
 		result, err = wiki.GenerateNone(ctx, wiki.GenerateOptions{Root: root, Config: cfg, DryRun: *dryRun})
-	case "claude":
-		claude := harness.NewClaude()
+	case "claude", "codex", "opencode":
+		selected := generationHarness(selectedHarness)
 		if !*dryRun {
-			if _, err := claude.Detect(ctx); err != nil {
-				fmt.Fprintf(stderr, "generate: claude not available: %v\n", err)
+			if _, err := selected.Detect(ctx); err != nil {
+				fmt.Fprintf(stderr, "generate: %s not available: %v\n", selectedHarness, err)
 				return 1
 			}
 		}
-		result, err = wiki.GenerateHarness(ctx, wiki.HarnessOptions{Root: root, Config: cfg, DryRun: *dryRun, Harness: claude})
+		result, err = wiki.GenerateHarness(ctx, wiki.HarnessOptions{Root: root, Config: cfg, DryRun: *dryRun, Harness: selected})
 	default:
 		fmt.Fprintf(stderr, "generate: harness %q is not implemented yet\n", selectedHarness)
 		return 2
@@ -189,6 +189,19 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	}
 	fmt.Fprintf(stdout, "generate: wrote %s\n", strings.Join(result.Pages, ", "))
 	return 0
+}
+
+func generationHarness(name string) harness.Harness {
+	switch name {
+	case "claude":
+		return harness.NewClaude()
+	case "codex":
+		return harness.NewCodex()
+	case "opencode":
+		return harness.NewOpenCode()
+	default:
+		return nil
+	}
 }
 
 func loadConfig(root string) (config.Config, error) {

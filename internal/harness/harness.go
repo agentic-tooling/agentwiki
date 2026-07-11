@@ -46,6 +46,7 @@ type RunResult struct {
 	Raw      string   `json:"raw"`
 	Command  string   `json:"command,omitempty"`
 	Args     []string `json:"args,omitempty"`
+	Env      []string `json:"env,omitempty"`
 }
 
 type CommandResult struct {
@@ -54,12 +55,12 @@ type CommandResult struct {
 	Stderr   string
 }
 
-// CommandRunner runs an external command. stdin, when non-empty, is fed to the
-// process's standard input; it carries data (such as the generation prompt) that
-// is deliberately kept OUT of argv so it never hits the OS argv length cap
-// (Linux MAX_ARG_STRLEN = 128 KB) and is not recorded in the run's argv.
+// CommandRunner runs an external command. env entries override the inherited
+// environment. stdin, when non-empty, is fed to the process's standard input.
+// Adapters that require a positional prompt must enforce an argv-size guard and
+// mask the prompt in recorded args before calling the runner.
 type CommandRunner interface {
-	Run(ctx context.Context, dir, name string, args []string, stdin string, timeout time.Duration) (CommandResult, error)
+	Run(ctx context.Context, dir, name string, args, env []string, stdin string, timeout time.Duration) (CommandResult, error)
 }
 
 // waitDelay bounds how long cmd.Wait blocks after the context is cancelled and
@@ -69,7 +70,7 @@ const waitDelay = 10 * time.Second
 
 type ExecRunner struct{}
 
-func (ExecRunner) Run(ctx context.Context, dir, name string, args []string, stdin string, timeout time.Duration) (CommandResult, error) {
+func (ExecRunner) Run(ctx context.Context, dir, name string, args, env []string, stdin string, timeout time.Duration) (CommandResult, error) {
 	if timeout <= 0 {
 		timeout = defaultDetectTimeout
 	}
@@ -78,6 +79,9 @@ func (ExecRunner) Run(ctx context.Context, dir, name string, args []string, stdi
 
 	cmd := exec.CommandContext(runCtx, name, args...)
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -117,6 +121,7 @@ type RunRecord struct {
 	IndexDir    string    `json:"index_dir"`
 	Command     string    `json:"command,omitempty"`
 	Args        []string  `json:"args,omitempty"`
+	Env         []string  `json:"env,omitempty"`
 	ExitCode    int       `json:"exit_code"`
 	Stdout      string    `json:"stdout"`
 	StdoutBytes int       `json:"stdout_bytes"`
@@ -146,6 +151,7 @@ func WriteRun(baseDir string, req RunRequest, result RunResult, runErr error, st
 		IndexDir:    filepath.ToSlash(req.IndexDir),
 		Command:     result.Command,
 		Args:        result.Args,
+		Env:         result.Env,
 		ExitCode:    result.ExitCode,
 		Stdout:      redacted(result.Stdout),
 		StdoutBytes: len(result.Stdout),

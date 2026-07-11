@@ -177,6 +177,90 @@ exit 2
 	}
 }
 
+func TestGenerateStdoutHarnessesUseFakeCLIAndWriteArchitecture(t *testing.T) {
+	tests := []struct {
+		name    string
+		harness string
+		script  string
+	}{
+		{
+			name:    "codex",
+			harness: "codex",
+			script: `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex fake 1.0"; exit 0; fi
+if [ "$1" = "exec" ]; then
+  prompt=$(cat)
+  case "$prompt" in *"Do NOT read secrets"*) ;; *) exit 2 ;; esac
+  printf '%b\n' '# Architecture' '' '## Summary' '' 'The entrypoint is \140main.go:1-3\140.'
+  exit 0
+fi
+exit 2
+`,
+		},
+		{
+			name:    "opencode",
+			harness: "opencode",
+			script: `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "opencode fake 1.0"; exit 0; fi
+if [ "$1" = "run" ]; then
+  prompt=$3
+  case "$prompt" in *"Do NOT read secrets"*) ;; *) exit 2 ;; esac
+  printf '%b\n' '\140\140\140markdown' '# Architecture' '' '## Summary' '' 'The entrypoint is \140main.go:1-3\140.' '\140\140\140'
+  exit 0
+fi
+exit 2
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			runGit(t, dir, "init")
+			if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fakeBin := filepath.Join(t.TempDir(), tt.harness)
+			if err := os.WriteFile(fakeBin, []byte(tt.script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", filepath.Dir(fakeBin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			oldwd, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chdir(dir); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chdir(oldwd); err != nil {
+					t.Fatalf("restore wd: %v", err)
+				}
+			})
+
+			var stdout, stderr bytes.Buffer
+			code := Run(context.Background(), []string{"init", "--harness", tt.harness}, &stdout, &stderr)
+			if code != 0 {
+				t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+			}
+			stdout.Reset()
+			stderr.Reset()
+			code = Run(context.Background(), []string{"generate"}, &stdout, &stderr)
+			if code != 0 {
+				t.Fatalf("Run(generate) code = %d, stdout = %q stderr = %q", code, stdout.String(), stderr.String())
+			}
+			page, err := os.ReadFile(filepath.Join(dir, ".personalwiki", "wiki", "architecture.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(page), "`main.go:1-3`") || strings.HasPrefix(string(page), "```") {
+				t.Fatalf("architecture page = %q, want unfenced cited markdown", page)
+			}
+		})
+	}
+}
+
 func TestVerifyCLIReportsJSONAndStrictExit(t *testing.T) {
 	dir := t.TempDir()
 	runGit(t, dir, "init")
