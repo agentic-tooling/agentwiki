@@ -1,4 +1,4 @@
-package verify
+package verify_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"github.com/agentic-tooling/personalwiki/internal/config"
 	"github.com/agentic-tooling/personalwiki/internal/index"
 	"github.com/agentic-tooling/personalwiki/internal/scanner"
+	"github.com/agentic-tooling/personalwiki/internal/verify"
 	"github.com/agentic-tooling/personalwiki/internal/wiki"
 )
 
@@ -31,7 +32,7 @@ func TestParseMarkdownCitations(t *testing.T) {
 		"- `README` is not treated as a citation just because it is backticked",
 	}, "\n"))
 
-	citations := ParseMarkdown("source-map.md", content)
+	citations := verify.ParseMarkdown("source-map.md", content)
 
 	if len(citations) != 3 {
 		t.Fatalf("ParseMarkdown() returned %d citations, want 3: %#v", len(citations), citations)
@@ -44,7 +45,7 @@ func TestParseMarkdownCitations(t *testing.T) {
 func TestRunCleanGeneratedWikiPasses(t *testing.T) {
 	root := fixtureRepo(t)
 
-	report, err := Run(Options{Root: root, Config: config.Default()})
+	report, err := verify.Run(verify.Options{Root: root, Config: config.Default()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestRunReportsBrokenCitations(t *testing.T) {
 		"- Missing symbol: `main.go` — `MissingSymbol` func (`main.go:1-1`)",
 	}, "\n"))
 
-	report, err := Run(Options{Root: root, Config: config.Default()})
+	report, err := verify.Run(verify.Options{Root: root, Config: config.Default()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func TestRunReportsSecretFileCitation(t *testing.T) {
 		"- Secret: `.env:1-99`",
 	}, "\n"))
 
-	report, err := Run(Options{Root: root, Config: config.Default()})
+	report, err := verify.Run(verify.Options{Root: root, Config: config.Default()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestRunChecksGeneratedSymbolCitations(t *testing.T) {
 		{Name: "renamedMain", Kind: "func", Language: "go", File: "main.go", StartLine: 3, EndLine: 3},
 	})
 
-	report, err := Run(Options{Root: root, Config: config.Default()})
+	report, err := verify.Run(verify.Options{Root: root, Config: config.Default()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestRunWarnsForGeneratedVendorAndSymbolRangeMismatch(t *testing.T) {
 		"- Mismatch: `main.go` — `main` func (`main.go:1-1`)",
 	}, "\n"))
 
-	report, err := Run(Options{Root: root, Config: config.Default()})
+	report, err := verify.Run(verify.Options{Root: root, Config: config.Default()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,14 +225,14 @@ func rewriteSymbols(t *testing.T, root string, symbols []index.SymbolRecord) {
 	}
 }
 
-func assertCitation(t *testing.T, citation Citation, file string, start, end int, symbol string) {
+func assertCitation(t *testing.T, citation verify.Citation, file string, start, end int, symbol string) {
 	t.Helper()
 	if citation.File != file || citation.StartLine != start || citation.EndLine != end || citation.Symbol != symbol {
 		t.Fatalf("citation = %#v, want file=%q start=%d end=%d symbol=%q", citation, file, start, end, symbol)
 	}
 }
 
-func assertFindingCode(t *testing.T, findings []Finding, code string) {
+func assertFindingCode(t *testing.T, findings []verify.Finding, code string) {
 	t.Helper()
 	for _, finding := range findings {
 		if finding.Code == code {

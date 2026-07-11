@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/agentic-tooling/personalwiki/internal/config"
+	"github.com/agentic-tooling/personalwiki/internal/harness"
 	"github.com/agentic-tooling/personalwiki/internal/repo"
 	"github.com/agentic-tooling/personalwiki/internal/scanner"
 	"github.com/agentic-tooling/personalwiki/internal/verify"
@@ -121,14 +122,10 @@ func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	harness := fs.String("harness", "none", "generation harness")
+	harnessName := fs.String("harness", "", "generation harness")
 	dryRun := fs.Bool("dry-run", false, "print planned writes without writing")
 	noScan := fs.Bool("no-scan", false, "skip scan before generation")
 	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if *harness != "none" {
-		fmt.Fprintf(stderr, "generate: harness %q is not implemented yet\n", *harness)
 		return 2
 	}
 	root, err := repo.FindRootFrom(".", os.Getwd)
@@ -141,16 +138,50 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "generate: %v\n", err)
 		return 1
 	}
+	selectedHarness := *harnessName
+	if selectedHarness == "" {
+		selectedHarness = cfg.Harness
+	}
+	if selectedHarness == "" {
+		selectedHarness = "none"
+	}
 	if !*noScan {
 		if _, err := scanner.Run(ctx, scanner.Options{Root: root, Config: cfg}); err != nil {
 			fmt.Fprintf(stderr, "generate: scan: %v\n", err)
 			return 1
 		}
 	}
-	result, err := wiki.GenerateNone(ctx, wiki.GenerateOptions{Root: root, Config: cfg, DryRun: *dryRun})
+	var result wiki.GenerateResult
+	switch selectedHarness {
+	case "none":
+		result, err = wiki.GenerateNone(ctx, wiki.GenerateOptions{Root: root, Config: cfg, DryRun: *dryRun})
+	case "claude":
+		claude := harness.NewClaude()
+		if !*dryRun {
+			if _, err := claude.Detect(ctx); err != nil {
+				fmt.Fprintf(stderr, "generate: claude not available: %v\n", err)
+				return 1
+			}
+		}
+		result, err = wiki.GenerateHarness(ctx, wiki.HarnessOptions{Root: root, Config: cfg, DryRun: *dryRun, Harness: claude})
+	default:
+		fmt.Fprintf(stderr, "generate: harness %q is not implemented yet\n", selectedHarness)
+		return 2
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "generate: %v\n", err)
 		return 1
+	}
+	if selectedHarness != "none" && !*dryRun {
+		report, err := verify.Run(verify.Options{Root: root, Config: cfg})
+		if err != nil {
+			fmt.Fprintf(stderr, "generate: verify: %v\n", err)
+			return 1
+		}
+		if len(report.Errors) > 0 {
+			fmt.Fprintf(stderr, "generate: verify after harness generation: %d errors\n", len(report.Errors))
+			return 1
+		}
 	}
 	if *dryRun {
 		fmt.Fprintf(stdout, "generate: would write %s\n", strings.Join(result.Pages, ", "))

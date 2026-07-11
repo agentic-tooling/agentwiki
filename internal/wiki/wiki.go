@@ -2,8 +2,6 @@ package wiki
 
 import (
 	"context"
-	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/agentic-tooling/personalwiki/internal/config"
@@ -40,13 +38,9 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 		return GenerateResult{Pages: names}, nil
 	}
 	wikiDir := filepath.Join(baseDir, "wiki")
-	if err := os.MkdirAll(wikiDir, 0o755); err != nil {
-		return GenerateResult{}, err
-	}
 	for _, name := range names {
-		path := filepath.Join(wikiDir, name)
-		if err := os.WriteFile(path, []byte(pages[name]), 0o644); err != nil {
-			return GenerateResult{}, fmt.Errorf("write %s: %w", name, err)
+		if err := writeWikiPage(wikiDir, name, pages[name]); err != nil {
+			return GenerateResult{}, err
 		}
 	}
 	return GenerateResult{Pages: names}, nil
