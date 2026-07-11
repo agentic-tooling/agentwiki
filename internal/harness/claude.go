@@ -42,7 +42,7 @@ func (Claude) Name() string {
 
 func (h Claude) Detect(ctx context.Context) (Info, error) {
 	runner := h.runner()
-	result, err := runner.Run(ctx, "", claudeCommand, []string{"--version"}, "", defaultDetectTimeout)
+	result, err := runner.Run(ctx, "", claudeCommand, []string{"--version"}, nil, "", defaultDetectTimeout)
 	info := Info{
 		Name:    h.Name(),
 		Command: claudeCommand,
@@ -75,7 +75,7 @@ func (h Claude) Generate(ctx context.Context, req RunRequest) (RunResult, error)
 	}
 	// The prompt goes via STDIN, never argv, so it is not subject to the OS argv
 	// length cap and is not recorded in the run's argv (it is saved to prompt.md).
-	result, err := runner.Run(ctx, workDir, claudeCommand, args, req.Prompt, req.Timeout)
+	result, err := runner.Run(ctx, workDir, claudeCommand, args, nil, req.Prompt, req.Timeout)
 	run := RunResult{
 		Harness:  h.Name(),
 		Page:     req.Page,
