@@ -16,6 +16,7 @@ import (
 	"github.com/agentic-tooling/personalwiki/internal/index"
 	"github.com/agentic-tooling/personalwiki/internal/render"
 	"github.com/agentic-tooling/personalwiki/internal/secrets"
+	"github.com/agentic-tooling/personalwiki/internal/update"
 	"github.com/agentic-tooling/personalwiki/internal/verify"
 )
 
@@ -89,13 +90,22 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 		}
 		return GenerateResult{}, err
 	}
-	if _, err := harness.WriteRun(baseDir, req, result, nil, started); err != nil {
+	dependency, err := buildPageDependency(idx, ArchitecturePage, "harness", architectureGenerator, opts.Harness.Name(), result.Markdown, architectureInputs, prompt, false)
+	if err != nil {
+		if _, writeErr := harness.WriteRun(baseDir, req, result, err, started); writeErr != nil {
+			return GenerateResult{}, writeErr
+		}
 		return GenerateResult{}, err
 	}
-
-	wikiDir := filepath.Join(baseDir, "wiki")
-	if err := writeWikiPage(wikiDir, ArchitecturePage, result.Markdown); err != nil {
+	rollback, err := commitPagesAndDependencies(baseDir, map[string]string{ArchitecturePage: result.Markdown}, []update.PageDependency{dependency})
+	if err != nil {
+		if _, writeErr := harness.WriteRun(baseDir, req, result, err, started); writeErr != nil {
+			return GenerateResult{}, writeErr
+		}
 		return GenerateResult{}, err
+	}
+	if _, err := harness.WriteRun(baseDir, req, result, nil, started); err != nil {
+		return GenerateResult{}, rollbackAfter(err, rollback)
 	}
 	return GenerateResult{Pages: pages}, nil
 }
