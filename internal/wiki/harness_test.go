@@ -227,7 +227,8 @@ func TestGenerateHarnessRejectsOverflowCitationBeforeWritingPage(t *testing.T) {
 }
 
 type fakeHarness struct {
-	markdown string
+	markdown     string
+	beforeReturn func()
 }
 
 func (h fakeHarness) Name() string {
@@ -239,6 +240,9 @@ func (h fakeHarness) Detect(context.Context) (harness.Info, error) {
 }
 
 func (h fakeHarness) Generate(_ context.Context, req harness.RunRequest) (harness.RunResult, error) {
+	if h.beforeReturn != nil {
+		h.beforeReturn()
+	}
 	return harness.RunResult{
 		Harness:  h.Name(),
 		Page:     req.Page,

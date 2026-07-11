@@ -7,6 +7,7 @@ import (
 	"github.com/agentic-tooling/personalwiki/internal/config"
 	"github.com/agentic-tooling/personalwiki/internal/index"
 	"github.com/agentic-tooling/personalwiki/internal/render"
+	"github.com/agentic-tooling/personalwiki/internal/update"
 )
 
 type GenerateOptions struct {
@@ -37,11 +38,16 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 	if opts.DryRun {
 		return GenerateResult{Pages: names}, nil
 	}
-	wikiDir := filepath.Join(baseDir, "wiki")
-	for _, name := range names {
-		if err := writeWikiPage(wikiDir, name, pages[name]); err != nil {
-			return GenerateResult{}, err
-		}
+	quickstart, err := buildPageDependency(idx, "quickstart.md", "deterministic", quickstartGenerator, "", pages["quickstart.md"], quickstartInputs, nil, true)
+	if err != nil {
+		return GenerateResult{}, err
+	}
+	sourceMap, err := buildPageDependency(idx, "source-map.md", "deterministic", sourceMapGenerator, "", pages["source-map.md"], sourceMapInputs, nil, true)
+	if err != nil {
+		return GenerateResult{}, err
+	}
+	if _, err := commitPagesAndDependencies(baseDir, pages, []update.PageDependency{quickstart, sourceMap}); err != nil {
+		return GenerateResult{}, err
 	}
 	return GenerateResult{Pages: names}, nil
 }
