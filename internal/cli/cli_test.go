@@ -62,6 +62,154 @@ func TestInitWritesConfigAndDirs(t *testing.T) {
 	}
 }
 
+func TestAgentsInstallCreatesManagedBlocksAndIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"agents", "install", "--target", "all"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(agents install) code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "updated AGENTS.md") || !strings.Contains(stdout.String(), "updated CLAUDE.md") {
+		t.Fatalf("stdout = %q, want both updated targets", stdout.String())
+	}
+	for _, file := range []string{"AGENTS.md", "CLAUDE.md"} {
+		content, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), "personalwiki:start") || !strings.Contains(string(content), "quickstart.md") {
+			t.Fatalf("%s = %q, want managed block", file, content)
+		}
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"agents", "install", "--target", "opencode"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(second agents install) code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "already installed in AGENTS.md") {
+		t.Fatalf("stdout = %q, want idempotent status", stdout.String())
+	}
+}
+
+func TestAgentsInstallHonorsNoAgentFiles(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init", "--no-agent-files"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"agents", "install"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("Run(agents install) code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "disabled by no_agent_files") {
+		t.Fatalf("stderr = %q, want disabled diagnostic", stderr.String())
+	}
+	for _, file := range []string{"AGENTS.md", "CLAUDE.md"} {
+		if _, err := os.Stat(filepath.Join(dir, file)); !os.IsNotExist(err) {
+			t.Fatalf("%s stat error = %v, want not created", file, err)
+		}
+	}
+
+}
+
+func TestAgentsInstallLoadsCustomWikiDirectoryConfig(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init", "--wiki-dir", "pwdata", "--no-agent-files"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	location, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(configLocationFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(location) != "pwdata\n" {
+		t.Fatalf("config location = %q, want pwdata", location)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"agents", "install"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("Run(agents install) code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "disabled by no_agent_files") {
+		t.Fatalf("stderr = %q, want custom config diagnostic", stderr.String())
+	}
+	for _, file := range []string{"AGENTS.md", "CLAUDE.md"} {
+		if _, err := os.Stat(filepath.Join(dir, file)); !os.IsNotExist(err) {
+			t.Fatalf("%s stat error = %v, want not created", file, err)
+		}
+	}
+
+	configPath := filepath.Join(dir, "pwdata", "config.yaml")
+	content, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content = []byte(strings.Replace(string(content), "no_agent_files: true", "no_agent_files: false", 1))
+	if err := os.WriteFile(configPath, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"agents", "install", "--target", "codex"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(agents install custom path) code = %d, stderr = %q", code, stderr.String())
+	}
+	agentContent, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(agentContent), "pwdata/wiki/quickstart.md") || strings.Contains(string(agentContent), ".personalwiki/wiki/quickstart.md") {
+		t.Fatalf("AGENTS.md = %q, want custom wiki path", agentContent)
+	}
+}
+
 func TestGenerateHarnessNoneWritesWiki(t *testing.T) {
 	dir := t.TempDir()
 	runGit(t, dir, "init")
