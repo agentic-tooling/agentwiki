@@ -116,20 +116,7 @@ func WriteSnapshot(baseDir string, snapshot Snapshot, generatedAt time.Time) (St
 		return State{}, err
 	}
 
-	sortFileRecords(snapshot.Files)
-	sortSymbolRecords(snapshot.Symbols)
-	sortImportRecords(snapshot.Imports)
-	sortRouteRecords(snapshot.Routes)
-	sortConfigRecords(snapshot.Configs)
-	sort.Slice(snapshot.Errors, func(i, j int) bool {
-		if snapshot.Errors[i].File != snapshot.Errors[j].File {
-			return snapshot.Errors[i].File < snapshot.Errors[j].File
-		}
-		if snapshot.Errors[i].Stage != snapshot.Errors[j].Stage {
-			return snapshot.Errors[i].Stage < snapshot.Errors[j].Stage
-		}
-		return snapshot.Errors[i].Detail < snapshot.Errors[j].Detail
-	})
+	snapshot = CanonicalSnapshot(snapshot)
 
 	if err := writeJSON(filepath.Join(indexDir, "repo.json"), snapshot.Repo); err != nil {
 		return State{}, err
@@ -157,14 +144,7 @@ func WriteSnapshot(baseDir string, snapshot Snapshot, generatedAt time.Time) (St
 		}
 	}
 
-	indexHash, err := hashJSONL(indexDir, []string{
-		"files.jsonl",
-		"symbols.jsonl",
-		"imports.jsonl",
-		"routes.jsonl",
-		"configs.jsonl",
-		"errors.jsonl",
-	})
+	indexHash, err := SnapshotHash(snapshot)
 	if err != nil {
 		return State{}, err
 	}
@@ -176,6 +156,57 @@ func WriteSnapshot(baseDir string, snapshot Snapshot, generatedAt time.Time) (St
 		return State{}, err
 	}
 	return state, nil
+}
+
+// CanonicalSnapshot returns a sorted copy using the same record ordering as
+// persisted index files. The input snapshot and its slices are not mutated.
+func CanonicalSnapshot(snapshot Snapshot) Snapshot {
+	snapshot.Files = append([]FileRecord(nil), snapshot.Files...)
+	snapshot.Symbols = append([]SymbolRecord(nil), snapshot.Symbols...)
+	snapshot.Imports = append([]ImportRecord(nil), snapshot.Imports...)
+	snapshot.Routes = append([]RouteRecord(nil), snapshot.Routes...)
+	snapshot.Configs = append([]ConfigRecord(nil), snapshot.Configs...)
+	snapshot.Errors = append([]IndexError(nil), snapshot.Errors...)
+	sortFileRecords(snapshot.Files)
+	sortSymbolRecords(snapshot.Symbols)
+	sortImportRecords(snapshot.Imports)
+	sortRouteRecords(snapshot.Routes)
+	sortConfigRecords(snapshot.Configs)
+	sort.Slice(snapshot.Errors, func(i, j int) bool {
+		if snapshot.Errors[i].File != snapshot.Errors[j].File {
+			return snapshot.Errors[i].File < snapshot.Errors[j].File
+		}
+		if snapshot.Errors[i].Stage != snapshot.Errors[j].Stage {
+			return snapshot.Errors[i].Stage < snapshot.Errors[j].Stage
+		}
+		return snapshot.Errors[i].Detail < snapshot.Errors[j].Detail
+	})
+	return snapshot
+}
+
+// SnapshotHash hashes the canonical JSONL sections that define index_hash.
+func SnapshotHash(snapshot Snapshot) (string, error) {
+	snapshot = CanonicalSnapshot(snapshot)
+	hash := sha256.New()
+	for _, rows := range []any{snapshot.Files, snapshot.Symbols, snapshot.Imports, snapshot.Routes, snapshot.Configs, snapshot.Errors} {
+		data, err := json.Marshal(rows)
+		if err != nil {
+			return "", err
+		}
+		var rawRows []json.RawMessage
+		if err := json.Unmarshal(data, &rawRows); err != nil {
+			return "", err
+		}
+		for _, row := range rawRows {
+			if _, err := hash.Write(row); err != nil {
+				return "", err
+			}
+			if _, err := hash.Write([]byte{'\n'}); err != nil {
+				return "", err
+			}
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func sortFileRecords(records []FileRecord) {
@@ -263,18 +294,4 @@ func writeJSONL(path string, rows any) error {
 		}
 	}
 	return nil
-}
-
-func hashJSONL(dir string, names []string) (string, error) {
-	hash := sha256.New()
-	for _, name := range names {
-		content, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return "", err
-		}
-		if _, err := hash.Write(content); err != nil {
-			return "", err
-		}
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
 }

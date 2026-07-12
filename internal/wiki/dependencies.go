@@ -21,6 +21,16 @@ var (
 	architectureInputs = []string{"files", "imports", "languages", "repo", "routes", "symbols"}
 )
 
+// GeneratorVersions returns the current generator contract for each managed
+// wiki page. Callers may compare it with persisted page dependencies.
+func GeneratorVersions() map[string]string {
+	return map[string]string{
+		"quickstart.md":  quickstartGenerator,
+		"source-map.md":  sourceMapGenerator,
+		ArchitecturePage: architectureGenerator,
+	}
+}
+
 func buildPageDependency(idx index.Loaded, page, kind, generator, harnessName, markdown string, inputs []string, inputMaterial any, includeSecretFiles bool) (update.PageDependency, error) {
 	inputHash, err := hashPageInputs(idx, generator, harnessName, inputs, inputMaterial)
 	if err != nil {

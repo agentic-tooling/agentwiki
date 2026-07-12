@@ -1,0 +1,298 @@
+package update
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+
+	"github.com/agentic-tooling/personalwiki/internal/index"
+)
+
+type Change struct {
+	Code    string `json:"code"`
+	Input   string `json:"input"`
+	Section string `json:"section"`
+}
+
+type Reason struct {
+	Code  string `json:"code"`
+	Input string `json:"input"`
+}
+
+type PagePlan struct {
+	Page    string   `json:"page"`
+	Reasons []Reason `json:"reasons"`
+}
+
+type Plan struct {
+	Command         string     `json:"command"`
+	Mode            string     `json:"mode"`
+	BaseHead        string     `json:"base_head,omitempty"`
+	CurrentHead     string     `json:"current_head,omitempty"`
+	IndexHashBefore string     `json:"index_hash_before"`
+	IndexHashAfter  string     `json:"index_hash_after"`
+	ChangedFiles    []string   `json:"changed_files"`
+	Changes         []Change   `json:"changes"`
+	Pages           []PagePlan `json:"pages"`
+	AlreadyCurrent  bool       `json:"already_current"`
+}
+
+type PlanOptions struct {
+	Previous          index.Loaded
+	Current           index.Snapshot
+	Dependencies      []PageDependency
+	FallbackPages     []string
+	FallbackReason    string
+	CurrentGenerators map[string]string
+	CurrentHarness    string
+}
+
+func BuildPlan(opts PlanOptions) (Plan, error) {
+	before, err := index.SnapshotHash(opts.Previous.Snapshot())
+	if err != nil {
+		return Plan{}, err
+	}
+	if before != opts.Previous.State.IndexHash {
+		return Plan{}, fmt.Errorf("persisted index hash mismatch: state has %s, records hash to %s", opts.Previous.State.IndexHash, before)
+	}
+	after, err := index.SnapshotHash(opts.Current)
+	if err != nil {
+		return Plan{}, err
+	}
+
+	changes := diffSnapshots(opts.Previous.Snapshot(), opts.Current, before, after)
+	plan := Plan{
+		Command:         "update",
+		Mode:            "plan",
+		BaseHead:        gitHead(opts.Previous.Git),
+		CurrentHead:     gitHead(opts.Current.Git),
+		IndexHashBefore: before,
+		IndexHashAfter:  after,
+		ChangedFiles:    []string{},
+		Changes:         changes,
+		Pages:           []PagePlan{},
+	}
+	for _, change := range changes {
+		if strings.HasPrefix(change.Code, "file_") {
+			plan.ChangedFiles = append(plan.ChangedFiles, change.Input)
+		}
+	}
+	plan.ChangedFiles = sortedUnique(plan.ChangedFiles)
+	if plan.ChangedFiles == nil {
+		plan.ChangedFiles = []string{}
+	}
+
+	if opts.FallbackReason != "" {
+		for _, page := range sortedUnique(opts.FallbackPages) {
+			plan.Pages = append(plan.Pages, PagePlan{Page: page, Reasons: []Reason{{Code: opts.FallbackReason, Input: page}}})
+		}
+	} else {
+		for _, dependency := range opts.Dependencies {
+			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness)
+			if len(reasons) > 0 {
+				plan.Pages = append(plan.Pages, PagePlan{Page: dependency.Page, Reasons: reasons})
+			}
+		}
+		sort.Slice(plan.Pages, func(i, j int) bool { return plan.Pages[i].Page < plan.Pages[j].Page })
+	}
+	plan.AlreadyCurrent = len(plan.Pages) == 0
+	return plan, nil
+}
+
+func diffSnapshots(previous, current index.Snapshot, beforeHash, afterHash string) []Change {
+	previous = index.CanonicalSnapshot(previous)
+	current = index.CanonicalSnapshot(current)
+	changes := make(map[string]Change)
+	add := func(code, input, section string) {
+		change := Change{Code: code, Input: input, Section: section}
+		changes[code+"\x00"+input+"\x00"+section] = change
+	}
+
+	previousFiles := make(map[string]index.FileRecord, len(previous.Files))
+	currentFiles := make(map[string]index.FileRecord, len(current.Files))
+	for _, file := range previous.Files {
+		previousFiles[file.Path] = file
+	}
+	for _, file := range current.Files {
+		currentFiles[file.Path] = file
+	}
+	for path, old := range previousFiles {
+		if currentFile, ok := currentFiles[path]; !ok {
+			add("file_deleted", path, "files")
+		} else if !reflect.DeepEqual(old, currentFile) {
+			add("file_modified", path, "files")
+		}
+	}
+	for path := range currentFiles {
+		if _, ok := previousFiles[path]; !ok {
+			add("file_added", path, "files")
+		}
+	}
+
+	diffGroupedRecords(previous.Symbols, current.Symbols,
+		func(record index.SymbolRecord) string { return record.File + ":" + record.Name },
+		func(input string, oldExists, newExists bool) {
+			code := "symbol_changed"
+			if !oldExists {
+				code = "symbol_added"
+			} else if !newExists {
+				code = "symbol_removed"
+			}
+			add(code, input, "symbols")
+		})
+	diffGroupedRecords(previous.Imports, current.Imports,
+		func(record index.ImportRecord) string { return record.File },
+		func(input string, _, _ bool) { add("import_changed", input, "imports") })
+	diffGroupedRecords(previous.Routes, current.Routes,
+		func(record index.RouteRecord) string { return record.File },
+		func(input string, _, _ bool) { add("route_changed", input, "routes") })
+	diffGroupedRecords(previous.Configs, current.Configs,
+		func(record index.ConfigRecord) string { return record.Path },
+		func(input string, _, _ bool) { add("config_changed", input, "configs") })
+
+	if !reflect.DeepEqual(previous.Errors, current.Errors) {
+		add("index_input_hash_changed", "errors", "errors")
+	}
+	if !reflect.DeepEqual(previous.Languages, current.Languages) {
+		add("index_input_hash_changed", "languages", "languages")
+	}
+	if !reflect.DeepEqual(previous.Repo, current.Repo) {
+		add("index_input_hash_changed", "repo", "repo")
+	}
+	if !jsonEqual(previous.Git, current.Git) {
+		add("index_input_hash_changed", "git", "git")
+	}
+	if beforeHash != afterHash {
+		add("index_input_hash_changed", "state", "state")
+	}
+
+	result := make([]Change, 0, len(changes))
+	for _, change := range changes {
+		result = append(result, change)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Code != result[j].Code {
+			return result[i].Code < result[j].Code
+		}
+		if result[i].Input != result[j].Input {
+			return result[i].Input < result[j].Input
+		}
+		return result[i].Section < result[j].Section
+	})
+	return result
+}
+
+func diffGroupedRecords[T any](previous, current []T, key func(T) string, changed func(string, bool, bool)) {
+	oldGroups := groupRecords(previous, key)
+	newGroups := groupRecords(current, key)
+	keys := make(map[string]struct{}, len(oldGroups)+len(newGroups))
+	for value := range oldGroups {
+		keys[value] = struct{}{}
+	}
+	for value := range newGroups {
+		keys[value] = struct{}{}
+	}
+	for value := range keys {
+		old, oldExists := oldGroups[value]
+		current, newExists := newGroups[value]
+		if oldExists != newExists || !reflect.DeepEqual(old, current) {
+			changed(value, oldExists, newExists)
+		}
+	}
+}
+
+func groupRecords[T any](records []T, key func(T) string) map[string][]T {
+	groups := make(map[string][]T)
+	for _, record := range records {
+		value := key(record)
+		groups[value] = append(groups[value], record)
+	}
+	return groups
+}
+
+func pageReasons(dependency PageDependency, changes []Change, generators map[string]string, currentHarness string) []Reason {
+	reasons := make(map[string]Reason)
+	add := func(code, input string) {
+		reason := Reason{Code: code, Input: input}
+		reasons[code+"\x00"+input] = reason
+	}
+	files := stringSet(dependency.Files)
+	citations := make(map[string]struct{}, len(dependency.Citations))
+	for _, citation := range dependency.Citations {
+		citations[citation.File] = struct{}{}
+	}
+	symbols := make(map[string]struct{}, len(dependency.Symbols))
+	for _, symbol := range dependency.Symbols {
+		symbols[symbol.File+":"+symbol.Name] = struct{}{}
+	}
+	inputs := stringSet(dependency.IndexInputs)
+	for _, change := range changes {
+		if _, ok := inputs[change.Section]; ok {
+			add("index_input_hash_changed", change.Section)
+		}
+		if strings.HasPrefix(change.Code, "file_") {
+			if _, ok := citations[change.Input]; ok {
+				code := "citation_target_changed"
+				if change.Code == "file_deleted" {
+					code = "citation_target_deleted"
+				}
+				add(code, change.Input)
+			}
+			if _, ok := files[change.Input]; ok {
+				add(change.Code, change.Input)
+			}
+		}
+		if strings.HasPrefix(change.Code, "symbol_") {
+			if _, ok := symbols[change.Input]; ok {
+				add(change.Code, change.Input)
+			}
+		}
+	}
+	if current, ok := generators[dependency.Page]; ok && current != dependency.Generator {
+		add("generator_version_changed", current)
+	}
+	if dependency.Kind == "harness" && currentHarness != "" && dependency.Harness != currentHarness {
+		add("harness_changed", currentHarness)
+	}
+	result := make([]Reason, 0, len(reasons))
+	for _, reason := range reasons {
+		result = append(result, reason)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Code != result[j].Code {
+			return result[i].Code < result[j].Code
+		}
+		return result[i].Input < result[j].Input
+	})
+	return result
+}
+
+func jsonEqual(left, right any) bool {
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	return leftErr == nil && rightErr == nil && string(leftJSON) == string(rightJSON)
+}
+
+func gitHead(value any) string {
+	content, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	var evidence struct {
+		Head string `json:"head"`
+	}
+	if err := json.Unmarshal(content, &evidence); err != nil {
+		return ""
+	}
+	return evidence.Head
+}
+
+func stringSet(values []string) map[string]struct{} {
+	result := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		result[value] = struct{}{}
+	}
+	return result
+}

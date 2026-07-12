@@ -2,18 +2,22 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/agentic-tooling/personalwiki/internal/agentfiles"
 	"github.com/agentic-tooling/personalwiki/internal/config"
 	"github.com/agentic-tooling/personalwiki/internal/harness"
+	"github.com/agentic-tooling/personalwiki/internal/index"
 	"github.com/agentic-tooling/personalwiki/internal/repo"
 	"github.com/agentic-tooling/personalwiki/internal/scanner"
+	"github.com/agentic-tooling/personalwiki/internal/update"
 	"github.com/agentic-tooling/personalwiki/internal/verify"
 	"github.com/agentic-tooling/personalwiki/internal/wiki"
 )
@@ -23,6 +27,7 @@ personalwiki scan      [--json] [--changed-only] [--language LANG]
 personalwiki generate  [--harness claude|codex|opencode|none] [--dry-run] [--no-scan]
 personalwiki verify    [--strict] [--json]
 personalwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
+personalwiki update --plan [--json]
 `
 
 const configLocationFile = ".personalwiki/location"
@@ -45,6 +50,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runVerify(args[1:], stdout, stderr)
 	case "agents":
 		return runAgents(ctx, args[1:], stdout, stderr)
+	case "update":
+		return runUpdate(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -52,6 +59,120 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage)
 		return 2
 	}
+}
+
+func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("update", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	planOnly := fs.Bool("plan", false, "show the read-only update plan")
+	jsonOut := fs.Bool("json", false, "print machine-readable plan")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "update: unexpected positional arguments")
+		return 2
+	}
+	if !*planOnly {
+		fmt.Fprintln(stderr, "update: only --plan is implemented")
+		return 2
+	}
+	root, err := repo.FindRootFrom(".", os.Getwd)
+	if err != nil {
+		fmt.Fprintf(stderr, "update --plan: %v\n", err)
+		return 1
+	}
+	cfg, err := loadConfig(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "update --plan: %v\n", err)
+		return 1
+	}
+	baseDir := filepath.Join(root, filepath.FromSlash(cfg.WikiDir))
+	previous, err := index.Load(baseDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "update --plan: load persisted index: %v\n", err)
+		return 1
+	}
+	current, err := scanner.Collect(ctx, scanner.Options{Root: root, Config: cfg})
+	if err != nil {
+		fmt.Fprintf(stderr, "update --plan: collect current index: %v\n", err)
+		return 1
+	}
+
+	dependencies, dependencyErr := update.LoadDependencies(baseDir)
+	planOptions := update.PlanOptions{
+		Previous:          previous,
+		Current:           current,
+		CurrentGenerators: wiki.GeneratorVersions(),
+		CurrentHarness:    cfg.Harness,
+	}
+	if dependencyErr == nil {
+		planOptions.Dependencies = dependencies.Pages
+	} else {
+		planOptions.FallbackPages, err = existingGeneratedPages(baseDir, planOptions.CurrentGenerators)
+		if err != nil {
+			fmt.Fprintf(stderr, "update --plan: inspect generated pages: %v\n", err)
+			return 1
+		}
+		if len(planOptions.FallbackPages) == 0 {
+			fmt.Fprintf(stderr, "update --plan: load page dependencies: %v\n", dependencyErr)
+			return 1
+		}
+		if os.IsNotExist(dependencyErr) {
+			planOptions.FallbackReason = "missing_dependency_metadata"
+		} else {
+			planOptions.FallbackReason = "invalid_dependency_metadata"
+		}
+	}
+
+	updatePlan, err := update.BuildPlan(planOptions)
+	if err != nil {
+		fmt.Fprintf(stderr, "update --plan: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		encoder := json.NewEncoder(stdout)
+		encoder.SetIndent("", "  ")
+		if err := encoder.Encode(updatePlan); err != nil {
+			fmt.Fprintf(stderr, "update --plan: encode JSON: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	writePlan(stdout, updatePlan)
+	return 0
+}
+
+func writePlan(stdout io.Writer, plan update.Plan) {
+	if plan.AlreadyCurrent {
+		fmt.Fprintf(stdout, "update plan: already current (%d changed inputs)\n", len(plan.Changes))
+		return
+	}
+	fmt.Fprintf(stdout, "update plan: %d changed files, %d changed inputs, %d affected pages\n", len(plan.ChangedFiles), len(plan.Changes), len(plan.Pages))
+	for _, page := range plan.Pages {
+		fmt.Fprintf(stdout, "\n%s\n", page.Page)
+		for _, reason := range page.Reasons {
+			fmt.Fprintf(stdout, "  - %s: %s\n", reason.Code, reason.Input)
+		}
+	}
+}
+
+func existingGeneratedPages(baseDir string, generators map[string]string) ([]string, error) {
+	pages := make([]string, 0, len(generators))
+	for page := range generators {
+		info, err := os.Stat(filepath.Join(baseDir, "wiki", filepath.FromSlash(page)))
+		if err == nil {
+			if info.Mode().IsRegular() {
+				pages = append(pages, page)
+			}
+			continue
+		}
+		if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	sort.Strings(pages)
+	return pages, nil
 }
 
 func runAgents(ctx context.Context, args []string, stdout, stderr io.Writer) int {

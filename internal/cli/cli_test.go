@@ -3,11 +3,16 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/agentic-tooling/personalwiki/internal/update"
 )
 
 func TestRunRequiresCommand(t *testing.T) {
@@ -469,6 +474,117 @@ func TestVerifyCLIReportsJSONAndStrictExit(t *testing.T) {
 	}
 }
 
+func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "main.go")
+	runGit(t, dir, "commit", "-m", "initial")
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"generate", "--harness", "none"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(generate) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"update", "--plan"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(current update --plan) code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "update plan: already current") {
+		t.Fatalf("stdout = %q, want already current", stdout.String())
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() { println(\"changed\") }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotTree(t, filepath.Join(dir, ".personalwiki"))
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"update", "--plan", "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(update --plan) code = %d, stderr = %q", code, stderr.String())
+	}
+	var plan update.Plan
+	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
+		t.Fatalf("decode plan: %v\n%s", err, stdout.String())
+	}
+	if plan.Command != "update" || plan.Mode != "plan" || plan.AlreadyCurrent {
+		t.Fatalf("plan header = %#v", plan)
+	}
+	if len(plan.ChangedFiles) != 1 || plan.ChangedFiles[0] != "main.go" || len(plan.Pages) == 0 {
+		t.Fatalf("plan impact = %#v", plan)
+	}
+	firstJSON := stdout.String()
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"update", "--plan", "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(second update --plan) code = %d, stderr = %q", code, stderr.String())
+	}
+	if stdout.String() != firstJSON {
+		t.Fatalf("repeated JSON plan changed\nfirst:\n%s\nsecond:\n%s", firstJSON, stdout.String())
+	}
+	after := snapshotTree(t, filepath.Join(dir, ".personalwiki"))
+	if len(after) != len(before) {
+		t.Fatalf("artifact count changed: before=%d after=%d", len(before), len(after))
+	}
+	for path, want := range before {
+		if got, ok := after[path]; !ok || got != want {
+			t.Fatalf("artifact %s changed during plan\nbefore=%#v\nafter=%#v", path, want, got)
+		}
+	}
+
+	dependencyPath := filepath.Join(dir, ".personalwiki", update.DependenciesFileName)
+	if err := os.WriteFile(dependencyPath, []byte("not json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	beforeFallback := snapshotTree(t, filepath.Join(dir, ".personalwiki"))
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"update", "--plan", "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(update --plan corrupt metadata) code = %d, stderr = %q", code, stderr.String())
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
+		t.Fatalf("decode fallback plan: %v\n%s", err, stdout.String())
+	}
+	if len(plan.Pages) != 2 {
+		t.Fatalf("fallback pages = %#v, want both existing deterministic pages", plan.Pages)
+	}
+	for _, page := range plan.Pages {
+		if len(page.Reasons) != 1 || page.Reasons[0].Code != "invalid_dependency_metadata" {
+			t.Fatalf("fallback page = %#v, want invalid metadata reason", page)
+		}
+	}
+	if afterFallback := snapshotTree(t, filepath.Join(dir, ".personalwiki")); !treeEqual(beforeFallback, afterFallback) {
+		t.Fatal("corrupt-metadata planning changed PersonalWiki artifacts")
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"update"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "only --plan") {
+		t.Fatalf("Run(update) code=%d stderr=%q, want usage error", code, stderr.String())
+	}
+}
+
 func TestScanWritesIndex(t *testing.T) {
 	dir := t.TempDir()
 	runGit(t, dir, "init")
@@ -517,4 +633,53 @@ func runGit(t *testing.T, dir string, args ...string) {
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, output)
 	}
+}
+
+type treeEntry struct {
+	Content string
+	Mode    fs.FileMode
+	ModTime time.Time
+}
+
+func snapshotTree(t *testing.T, root string) map[string]treeEntry {
+	t.Helper()
+	result := map[string]treeEntry{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		result[filepath.ToSlash(rel)] = treeEntry{Content: string(content), Mode: info.Mode(), ModTime: info.ModTime()}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func treeEqual(left, right map[string]treeEntry) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for path, entry := range left {
+		if right[path] != entry {
+			return false
+		}
+	}
+	return true
 }
