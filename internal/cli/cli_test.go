@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-tooling/personalwiki/internal/index"
 	"github.com/agentic-tooling/personalwiki/internal/update"
 )
 
@@ -506,6 +507,21 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 	if code := Run(context.Background(), []string{"generate", "--harness", "none"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("Run(generate) code = %d, stderr = %q", code, stderr.String())
 	}
+	beforeNoImpact := snapshotTree(t, filepath.Join(dir, ".personalwiki"))
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"update"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(no-impact update) code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "update: already current") {
+		t.Fatalf("stdout = %q, want already current", stdout.String())
+	}
+	if afterNoImpact := snapshotTree(t, filepath.Join(dir, ".personalwiki")); !treeEqual(beforeNoImpact, afterNoImpact) {
+		t.Fatal("no-impact update changed PersonalWiki artifacts")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".personalwiki", update.SuccessfulStateFile)); !os.IsNotExist(err) {
+		t.Fatalf("successful state error = %v, want no-impact update not to create it", err)
+	}
 	stdout.Reset()
 	stderr.Reset()
 	if code := Run(context.Background(), []string{"update", "--plan"}, &stdout, &stderr); code != 0 {
@@ -552,6 +568,39 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 			t.Fatalf("artifact %s changed during plan\nbefore=%#v\nafter=%#v", path, want, got)
 		}
 	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"update"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(update) code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "update: wrote") || !strings.Contains(stdout.String(), "update: verified") {
+		t.Fatalf("stdout = %q, want write and verify summary", stdout.String())
+	}
+	if _, err := update.LoadSuccessfulState(filepath.Join(dir, ".personalwiki")); err != nil {
+		t.Fatalf("load successful update state: %v", err)
+	}
+	statePath := filepath.Join(dir, ".personalwiki", update.SuccessfulStateFile)
+	goodState, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, []byte("not json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"update", "--plan", "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(update --plan invalid baseline) code = %d, stderr = %q", code, stderr.String())
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
+		t.Fatalf("decode invalid-baseline plan: %v\n%s", err, stdout.String())
+	}
+	if len(plan.Pages) != 2 || plan.Pages[0].Reasons[0].Code != "invalid_successful_state" {
+		t.Fatalf("invalid-baseline pages = %#v, want conservative recovery", plan.Pages)
+	}
+	if err := os.WriteFile(statePath, goodState, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	dependencyPath := filepath.Join(dir, ".personalwiki", update.DependenciesFileName)
 	if err := os.WriteFile(dependencyPath, []byte("not json\n"), 0o644); err != nil {
@@ -580,8 +629,8 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := Run(context.Background(), []string{"update"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "only --plan") {
-		t.Fatalf("Run(update) code=%d stderr=%q, want usage error", code, stderr.String())
+	if code := Run(context.Background(), []string{"update", "unexpected"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "unexpected positional") {
+		t.Fatalf("Run(update unexpected) code=%d stderr=%q, want usage error", code, stderr.String())
 	}
 }
 
@@ -622,6 +671,88 @@ func TestScanWritesIndex(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, path)); err != nil {
 			t.Fatalf("expected %s: %v", path, err)
 		}
+	}
+}
+
+func TestUpdateRegeneratesAfterExplicitScanAdvancesPersistedIndex(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"generate", "--harness", "none"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(generate) code = %d, stderr = %q", code, stderr.String())
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n\nfunc changed() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"scan"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(scan) code = %d, stderr = %q", code, stderr.String())
+	}
+	persisted, err := index.Load(filepath.Join(dir, ".personalwiki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dependencies, err := update.LoadDependencies(filepath.Join(dir, ".personalwiki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dependencies.Pages[0].IndexHash == persisted.State.IndexHash {
+		t.Fatal("fixture did not create dependency/index drift")
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"update"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(update) code = %d, stderr = %q", code, stderr.String())
+	}
+	if strings.Contains(stdout.String(), "already current") || !strings.Contains(stdout.String(), "update: wrote") {
+		t.Fatalf("stdout = %q, want stale pages regenerated", stdout.String())
+	}
+	updated, err := update.LoadDependencies(filepath.Join(dir, ".personalwiki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dependency := range updated.Pages {
+		if dependency.IndexHash != persisted.State.IndexHash {
+			t.Fatalf("dependency %s hash = %s, want %s", dependency.Page, dependency.IndexHash, persisted.State.IndexHash)
+		}
+	}
+}
+
+func TestCurrentPageOutputsRejectsSymlink(t *testing.T) {
+	baseDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(baseDir, "wiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(target, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(baseDir, "wiki", "quickstart.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := currentPageOutputs(baseDir, []update.PageDependency{{Page: "quickstart.md"}}); err == nil || !strings.Contains(err.Error(), "real regular file") {
+		t.Fatalf("currentPageOutputs error = %v, want symlink refusal", err)
 	}
 }
 

@@ -73,6 +73,23 @@ func TestRunCleanGeneratedWikiPasses(t *testing.T) {
 	}
 }
 
+func TestVerifyPagesChecksVirtualReplacements(t *testing.T) {
+	root := fixtureRepo(t)
+	idx, err := index.Load(filepath.Join(root, ".personalwiki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := map[string][]byte{
+		"quickstart.md": []byte(readWikiPage(t, root, "quickstart.md")),
+		"source-map.md": []byte("# Source Map\n\nBroken: `missing.go:1-2`\n"),
+	}
+	report := verify.VerifyPages(".personalwiki/wiki", idx, pages)
+	if report.OK || report.Pages != 2 {
+		t.Fatalf("virtual report = %#v, want two pages with an error", report)
+	}
+	assertFindingCode(t, report.Errors, "file_missing")
+}
+
 func TestRunReportsBrokenCitations(t *testing.T) {
 	root := fixtureRepo(t)
 	writeFile(t, root, ".personalwiki/wiki/broken.md", strings.Join([]string{
@@ -135,6 +152,21 @@ func TestRunReportsSecretFileCitation(t *testing.T) {
 	}
 	if report.OK {
 		t.Fatalf("report.OK = true, want false: %#v", report)
+	}
+}
+
+func TestRunRejectsSymlinkedWikiPage(t *testing.T) {
+	root := fixtureRepo(t)
+	target := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(target, []byte("outside secret content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, ".personalwiki", "wiki", "leak.md")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := verify.Run(verify.Options{Root: root, Config: config.Default()}); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("verify.Run error = %v, want symlink refusal", err)
 	}
 }
 

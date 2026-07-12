@@ -1,0 +1,127 @@
+package wiki
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/agentic-tooling/personalwiki/internal/harness"
+	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/personalwiki/internal/render"
+	"github.com/agentic-tooling/personalwiki/internal/update"
+)
+
+type PageCandidate struct {
+	Name       string
+	Markdown   string
+	Dependency update.PageDependency
+}
+
+type candidateOptions struct {
+	Root     string
+	BaseDir  string
+	IndexDir string
+	Index    index.Loaded
+	Pages    []string
+	Harness  harness.Harness
+	Timeout  time.Duration
+}
+
+type harnessAudit struct {
+	request harness.RunRequest
+	result  harness.RunResult
+	started time.Time
+}
+
+func buildCandidates(ctx context.Context, opts candidateOptions) ([]PageCandidate, *harnessAudit, error) {
+	pages := append([]string(nil), opts.Pages...)
+	sort.Strings(pages)
+	candidates := make([]PageCandidate, 0, len(pages))
+	var audit *harnessAudit
+	for _, page := range pages {
+		if err := ctx.Err(); err != nil {
+			return nil, audit, err
+		}
+		var candidate PageCandidate
+		var err error
+		switch page {
+		case "quickstart.md", "source-map.md":
+			candidate, err = buildDeterministicCandidate(opts.Index, page)
+		case ArchitecturePage:
+			candidate, audit, err = buildArchitectureCandidate(ctx, opts)
+		default:
+			err = fmt.Errorf("page %s has no registered generator", page)
+		}
+		if err != nil {
+			return nil, audit, err
+		}
+		candidates = append(candidates, candidate)
+	}
+	return candidates, audit, nil
+}
+
+func buildDeterministicCandidate(idx index.Loaded, page string) (PageCandidate, error) {
+	var markdown, generator string
+	var inputs []string
+	switch page {
+	case "quickstart.md":
+		markdown = render.QuickstartMarkdown(idx)
+		generator = quickstartGenerator
+		inputs = quickstartInputs
+	case "source-map.md":
+		markdown = render.SourceMapMarkdown(idx)
+		generator = sourceMapGenerator
+		inputs = sourceMapInputs
+	default:
+		return PageCandidate{}, fmt.Errorf("page %s is not deterministic", page)
+	}
+	dependency, err := buildPageDependency(idx, page, "deterministic", generator, "", markdown, inputs, nil, true)
+	if err != nil {
+		return PageCandidate{}, err
+	}
+	return PageCandidate{Name: page, Markdown: markdown, Dependency: dependency}, nil
+}
+
+func buildArchitectureCandidate(ctx context.Context, opts candidateOptions) (PageCandidate, *harnessAudit, error) {
+	if opts.Harness == nil {
+		return PageCandidate{}, nil, errors.New("architecture.md requires a configured claude, codex, or opencode harness")
+	}
+	prompt := ArchitecturePrompt(opts.Index)
+	request := harness.RunRequest{
+		RepoRoot: opts.Root,
+		WorkDir:  opts.BaseDir,
+		IndexDir: opts.IndexDir,
+		Page:     ArchitecturePage,
+		Prompt:   prompt,
+		Timeout:  harness.DefaultTimeout(opts.Timeout),
+	}
+	started := time.Now().UTC()
+	result, err := opts.Harness.Generate(ctx, request)
+	if result.Harness == "" {
+		result.Harness = opts.Harness.Name()
+	}
+	if result.Page == "" {
+		result.Page = ArchitecturePage
+	}
+	audit := &harnessAudit{request: request, result: result, started: started}
+	if err != nil {
+		return PageCandidate{}, audit, fmt.Errorf("%s harness: %w", opts.Harness.Name(), err)
+	}
+	if err := validateHarnessMarkdown(ArchitecturePage, result.Markdown, opts.Index); err != nil {
+		return PageCandidate{}, audit, err
+	}
+	dependency, err := buildPageDependency(opts.Index, ArchitecturePage, "harness", architectureGenerator, opts.Harness.Name(), result.Markdown, architectureInputs, prompt, false)
+	if err != nil {
+		return PageCandidate{}, audit, err
+	}
+	return PageCandidate{Name: ArchitecturePage, Markdown: result.Markdown, Dependency: dependency}, audit, nil
+}
+
+func writeHarnessAudit(baseDir string, audit *harnessAudit, runErr error) (string, error) {
+	if audit == nil {
+		return "", nil
+	}
+	return harness.WriteRun(baseDir, audit.request, audit.result, runErr, audit.started)
+}

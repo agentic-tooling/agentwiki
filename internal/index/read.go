@@ -3,6 +3,7 @@ package index
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,6 +41,15 @@ func (loaded Loaded) Snapshot() Snapshot {
 
 func Load(baseDir string) (Loaded, error) {
 	indexDir := filepath.Join(baseDir, "index")
+	for _, dir := range []string{baseDir, indexDir} {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return Loaded{}, fmt.Errorf("load index %s: %w", dir, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return Loaded{}, fmt.Errorf("load index %s: expected a real directory", dir)
+		}
+	}
 	var loaded Loaded
 	if err := readJSON(filepath.Join(indexDir, "repo.json"), &loaded.Repo); err != nil {
 		return Loaded{}, err
@@ -75,6 +85,9 @@ func Load(baseDir string) (Loaded, error) {
 }
 
 func readJSON(path string, target any) error {
+	if err := requireRegularFile(path); err != nil {
+		return fmt.Errorf("load index %s: %w", path, err)
+	}
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("load index %s: %w", path, err)
@@ -86,6 +99,9 @@ func readJSON(path string, target any) error {
 }
 
 func readJSONL(path string, target any) error {
+	if err := requireRegularFile(path); err != nil {
+		return fmt.Errorf("load index %s: %w", path, err)
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("load index %s: %w", path, err)
@@ -114,6 +130,17 @@ func readJSONL(path string, target any) error {
 	}
 	if err := json.Unmarshal(content, target); err != nil {
 		return fmt.Errorf("load index %s: %w", path, err)
+	}
+	return nil
+}
+
+func requireRegularFile(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return errors.New("expected a real regular file")
 	}
 	return nil
 }

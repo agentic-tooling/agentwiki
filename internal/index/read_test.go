@@ -1,6 +1,8 @@
 package index
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,6 +37,27 @@ func TestLoad_LongJSONLLineExceeds64KB(t *testing.T) {
 	}
 	if loaded.Symbols[0].Signature != bigSignature {
 		t.Fatalf("oversized signature did not round-trip: got %d bytes, want %d", len(loaded.Symbols[0].Signature), len(bigSignature))
+	}
+}
+
+func TestLoadRejectsSymlinkedIndexFile(t *testing.T) {
+	baseDir := t.TempDir()
+	if _, err := WriteSnapshot(baseDir, Snapshot{}, time.Unix(0, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside.jsonl")
+	if err := os.WriteFile(target, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(baseDir, "index", "files.jsonl")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, file); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := Load(baseDir); err == nil || !strings.Contains(err.Error(), "real regular file") {
+		t.Fatalf("Load error = %v, want symlink refusal", err)
 	}
 }
 
