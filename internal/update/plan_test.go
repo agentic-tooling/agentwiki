@@ -85,6 +85,7 @@ func TestBuildPlanTreatsRenameAsDeleteAndAdd(t *testing.T) {
 	currentSnapshot := index.Snapshot{Files: []index.FileRecord{{Path: "new.go", Kind: index.FileKindSource, Hash: "same"}}}
 	previous := loadedIndex(t, previousSnapshot)
 	dependency := validPage("architecture.md")
+	dependency.IndexHash = previous.State.IndexHash
 	dependency.IndexInputs = nil
 	dependency.Files = []string{"old.go"}
 	dependency.Citations = []CitationDependency{{File: "old.go", StartLine: 1, EndLine: 1}}
@@ -114,12 +115,14 @@ func TestBuildPlanIgnoresUnrelatedFileAndDetectsHarnessToNoneDrift(t *testing.T)
 	currentSnapshot.Files = append([]index.FileRecord(nil), previousSnapshot.Files...)
 	currentSnapshot.Files[1].Hash = "new"
 	dependency := validPage("architecture.md")
+	previous := loadedIndex(t, previousSnapshot)
+	dependency.IndexHash = previous.State.IndexHash
 	dependency.Kind = "harness"
 	dependency.Harness = "codex"
 	dependency.IndexInputs = nil
 	dependency.Files = []string{"main.go"}
 
-	plan, err := BuildPlan(PlanOptions{Previous: loadedIndex(t, previousSnapshot), Current: currentSnapshot, Dependencies: []PageDependency{dependency}})
+	plan, err := BuildPlan(PlanOptions{Previous: previous, Current: currentSnapshot, Dependencies: []PageDependency{dependency}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +130,7 @@ func TestBuildPlanIgnoresUnrelatedFileAndDetectsHarnessToNoneDrift(t *testing.T)
 		t.Fatalf("unrelated change selected pages: %#v", plan.Pages)
 	}
 	plan, err = BuildPlan(PlanOptions{
-		Previous: loadedIndex(t, previousSnapshot), Current: previousSnapshot, Dependencies: []PageDependency{dependency}, CurrentHarness: "none",
+		Previous: previous, Current: previousSnapshot, Dependencies: []PageDependency{dependency}, CurrentHarness: "none",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +144,9 @@ func TestBuildPlanIgnoresUnrelatedFileAndDetectsHarnessToNoneDrift(t *testing.T)
 func TestBuildPlanReportsAlreadyCurrentAndRejectsStaleIndexState(t *testing.T) {
 	snapshot := index.Snapshot{Files: []index.FileRecord{{Path: "main.go", Hash: "same"}}}
 	previous := loadedIndex(t, snapshot)
-	plan, err := BuildPlan(PlanOptions{Previous: previous, Current: snapshot, Dependencies: []PageDependency{validPage("quickstart.md")}})
+	dependency := validPage("quickstart.md")
+	dependency.IndexHash = previous.State.IndexHash
+	plan, err := BuildPlan(PlanOptions{Previous: previous, Current: snapshot, Dependencies: []PageDependency{dependency}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +156,45 @@ func TestBuildPlanReportsAlreadyCurrentAndRejectsStaleIndexState(t *testing.T) {
 	previous.State.IndexHash = "stale"
 	if _, err := BuildPlan(PlanOptions{Previous: previous, Current: snapshot}); err == nil || !strings.Contains(err.Error(), "hash mismatch") {
 		t.Fatalf("err = %v, want hash mismatch", err)
+	}
+}
+
+func TestBuildPlanDetectsMissingAndChangedPageOutputs(t *testing.T) {
+	snapshot := index.Snapshot{Files: []index.FileRecord{{Path: "main.go", Hash: "same"}}}
+	dependency := validPage("quickstart.md")
+	dependency.IndexHash = loadedIndex(t, snapshot).State.IndexHash
+	plan, err := BuildPlan(PlanOptions{
+		Previous: loadedIndex(t, snapshot), Current: snapshot, Dependencies: []PageDependency{dependency}, CurrentPageOutputs: map[string]string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Pages) != 1 || plan.Pages[0].Reasons[0].Code != "page_output_missing" {
+		t.Fatalf("missing output plan = %#v", plan.Pages)
+	}
+	plan, err = BuildPlan(PlanOptions{
+		Previous: loadedIndex(t, snapshot), Current: snapshot, Dependencies: []PageDependency{dependency}, CurrentPageOutputs: map[string]string{"quickstart.md": "drifted"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Pages) != 1 || plan.Pages[0].Reasons[0].Code != "page_output_changed" {
+		t.Fatalf("changed output plan = %#v", plan.Pages)
+	}
+}
+
+func TestBuildPlanDetectsDependencyBaselineDriftAfterPersistedScan(t *testing.T) {
+	snapshot := index.Snapshot{Git: map[string]any{"head": "new-head"}, Files: []index.FileRecord{{Path: "main.go", Hash: "new"}}}
+	previous := loadedIndex(t, snapshot)
+	dependency := validPage("quickstart.md")
+	dependency.IndexHash = "old-index"
+	dependency.SourceHead = "old-head"
+	plan, err := BuildPlan(PlanOptions{Previous: previous, Current: snapshot, Dependencies: []PageDependency{dependency}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Pages) != 1 || !hasReason(plan.Pages[0].Reasons, "dependency_index_changed") || !hasReason(plan.Pages[0].Reasons, "source_head_changed") {
+		t.Fatalf("baseline drift plan = %#v", plan.Pages)
 	}
 }
 
@@ -179,6 +223,15 @@ func mustRawJSON(t *testing.T, value any) []byte {
 func hasChange(changes []Change, code, input string) bool {
 	for _, change := range changes {
 		if change.Code == code && change.Input == input {
+			return true
+		}
+	}
+	return false
+}
+
+func hasReason(reasons []Reason, code string) bool {
+	for _, reason := range reasons {
+		if reason.Code == code {
 			return true
 		}
 	}

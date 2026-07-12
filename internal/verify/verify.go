@@ -88,9 +88,36 @@ func Run(opts Options) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	contents := make(map[string][]byte, len(pages))
+	for _, page := range pages {
+		pagePath := filepath.Join(wikiDir, filepath.FromSlash(page))
+		info, err := os.Lstat(pagePath)
+		if err != nil {
+			return Report{}, fmt.Errorf("read wiki page %s: %w", page, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return Report{}, fmt.Errorf("read wiki page %s: expected a real regular file", page)
+		}
+		content, err := os.ReadFile(pagePath)
+		if err != nil {
+			return Report{}, fmt.Errorf("read wiki page %s: %w", page, err)
+		}
+		contents[page] = content
+	}
+	return VerifyPages(path.Join(cfg.WikiDir, "wiki"), idx, contents), nil
+}
+
+// VerifyPages checks an in-memory wiki against an index snapshot. Callers use
+// it to validate staged replacements together with unchanged current pages.
+func VerifyPages(wikiDir string, idx index.Loaded, contents map[string][]byte) Report {
+	pages := make([]string, 0, len(contents))
+	for page := range contents {
+		pages = append(pages, page)
+	}
+	sort.Strings(pages)
 	report := Report{
 		Command:   "verify",
-		WikiDir:   path.Join(cfg.WikiDir, "wiki"),
+		WikiDir:   wikiDir,
 		Pages:     len(pages),
 		OK:        true,
 		IndexHash: idx.State.IndexHash,
@@ -99,10 +126,7 @@ func Run(opts Options) (Report, error) {
 	files := fileRecords(idx.Files)
 	symbols := symbolRecords(idx.Symbols)
 	for _, page := range pages {
-		content, err := os.ReadFile(filepath.Join(wikiDir, filepath.FromSlash(page)))
-		if err != nil {
-			return Report{}, fmt.Errorf("read wiki page %s: %w", page, err)
-		}
+		content := contents[page]
 		citations := ParseMarkdown(page, content)
 		report.Citations = append(report.Citations, citations...)
 		for _, citation := range citations {
@@ -110,7 +134,7 @@ func Run(opts Options) (Report, error) {
 		}
 	}
 	report.OK = len(report.Errors) == 0
-	return report, nil
+	return report
 }
 
 // ParseMarkdown extracts citations from a wiki page. Two forms are recognized:
@@ -372,15 +396,32 @@ func symbolRecords(symbols []index.SymbolRecord) map[string][]index.SymbolRecord
 
 func markdownPages(wikiDir string) ([]string, error) {
 	var pages []string
-	err := filepath.WalkDir(wikiDir, func(absPath string, entry fs.DirEntry, walkErr error) error {
+	rootInfo, err := os.Lstat(wikiDir)
+	if err != nil {
+		return nil, err
+	}
+	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
+		return nil, fmt.Errorf("wiki path %s is not a real directory", wikiDir)
+	}
+	err = filepath.WalkDir(wikiDir, func(absPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("wiki path %s is a symlink", absPath)
 		}
 		if entry.IsDir() {
 			return nil
 		}
 		if strings.ToLower(filepath.Ext(entry.Name())) != ".md" {
 			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("wiki path %s is not a regular file", absPath)
 		}
 		rel, err := filepath.Rel(wikiDir, absPath)
 		if err != nil {

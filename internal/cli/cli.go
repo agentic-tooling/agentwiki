@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -27,7 +28,7 @@ personalwiki scan      [--json] [--changed-only] [--language LANG]
 personalwiki generate  [--harness claude|codex|opencode|none] [--dry-run] [--no-scan]
 personalwiki verify    [--strict] [--json]
 personalwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
-personalwiki update --plan [--json]
+personalwiki update [--plan] [--json]
 `
 
 const configLocationFile = ".personalwiki/location"
@@ -73,29 +74,29 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stderr, "update: unexpected positional arguments")
 		return 2
 	}
-	if !*planOnly {
-		fmt.Fprintln(stderr, "update: only --plan is implemented")
-		return 2
+	commandName := "update"
+	if *planOnly {
+		commandName = "update --plan"
 	}
 	root, err := repo.FindRootFrom(".", os.Getwd)
 	if err != nil {
-		fmt.Fprintf(stderr, "update --plan: %v\n", err)
+		fmt.Fprintf(stderr, "%s: %v\n", commandName, err)
 		return 1
 	}
 	cfg, err := loadConfig(root)
 	if err != nil {
-		fmt.Fprintf(stderr, "update --plan: %v\n", err)
+		fmt.Fprintf(stderr, "%s: %v\n", commandName, err)
 		return 1
 	}
 	baseDir := filepath.Join(root, filepath.FromSlash(cfg.WikiDir))
 	previous, err := index.Load(baseDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "update --plan: load persisted index: %v\n", err)
+		fmt.Fprintf(stderr, "%s: load persisted index: %v\n", commandName, err)
 		return 1
 	}
 	current, err := scanner.Collect(ctx, scanner.Options{Root: root, Config: cfg})
 	if err != nil {
-		fmt.Fprintf(stderr, "update --plan: collect current index: %v\n", err)
+		fmt.Fprintf(stderr, "%s: collect current index: %v\n", commandName, err)
 		return 1
 	}
 
@@ -108,14 +109,23 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if dependencyErr == nil {
 		planOptions.Dependencies = dependencies.Pages
+		planOptions.CurrentPageOutputs, err = currentPageOutputs(baseDir, dependencies.Pages)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: read current page outputs: %v\n", commandName, err)
+			return 1
+		}
+		if err := applySuccessfulStateFallback(baseDir, dependencies, planOptions.CurrentPageOutputs, &planOptions); err != nil {
+			fmt.Fprintf(stderr, "%s: inspect successful baseline: %v\n", commandName, err)
+			return 1
+		}
 	} else {
 		planOptions.FallbackPages, err = existingGeneratedPages(baseDir, planOptions.CurrentGenerators)
 		if err != nil {
-			fmt.Fprintf(stderr, "update --plan: inspect generated pages: %v\n", err)
+			fmt.Fprintf(stderr, "%s: inspect generated pages: %v\n", commandName, err)
 			return 1
 		}
 		if len(planOptions.FallbackPages) == 0 {
-			fmt.Fprintf(stderr, "update --plan: load page dependencies: %v\n", dependencyErr)
+			fmt.Fprintf(stderr, "%s: load page dependencies: %v\n", commandName, dependencyErr)
 			return 1
 		}
 		if os.IsNotExist(dependencyErr) {
@@ -127,20 +137,144 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 
 	updatePlan, err := update.BuildPlan(planOptions)
 	if err != nil {
-		fmt.Fprintf(stderr, "update --plan: %v\n", err)
+		fmt.Fprintf(stderr, "%s: %v\n", commandName, err)
+		return 1
+	}
+	if *planOnly {
+		if *jsonOut {
+			if err := writeJSON(stdout, updatePlan); err != nil {
+				fmt.Fprintf(stderr, "update --plan: encode JSON: %v\n", err)
+				return 1
+			}
+			return 0
+		}
+		writePlan(stdout, updatePlan)
+		return 0
+	}
+	if updatePlan.AlreadyCurrent {
+		if *jsonOut {
+			result := wiki.UpdateResult{Command: "update", AlreadyCurrent: true, EvaluatedPages: []string{}, ChangedPages: []string{}}
+			if err := writeJSON(stdout, result); err != nil {
+				fmt.Fprintf(stderr, "update: encode JSON: %v\n", err)
+				return 1
+			}
+		} else {
+			fmt.Fprintln(stdout, "update: already current")
+		}
+		return 0
+	}
+	selectedHarnessName := cfg.Harness
+	if selectedHarnessName == "" {
+		selectedHarnessName = "none"
+	}
+	var selectedHarness harness.Harness
+	if planHasPage(updatePlan, wiki.ArchitecturePage) {
+		if selectedHarnessName == "none" {
+			fmt.Fprintln(stderr, "update: architecture.md is affected but no harness is configured")
+			return 1
+		}
+		selectedHarness = generationHarness(selectedHarnessName)
+		if selectedHarness == nil {
+			fmt.Fprintf(stderr, "update: harness %q is not implemented\n", selectedHarnessName)
+			return 2
+		}
+		if _, err := selectedHarness.Detect(ctx); err != nil {
+			fmt.Fprintf(stderr, "update: %s not available: %v\n", selectedHarnessName, err)
+			return 1
+		}
+	}
+	result, err := wiki.ApplyUpdate(ctx, wiki.UpdateOptions{
+		Root: root, Config: cfg, Current: current, Plan: updatePlan, Dependencies: dependencies,
+		DependencyValid: dependencyErr == nil, Harness: selectedHarness,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "update: %v\n", err)
 		return 1
 	}
 	if *jsonOut {
-		encoder := json.NewEncoder(stdout)
-		encoder.SetIndent("", "  ")
-		if err := encoder.Encode(updatePlan); err != nil {
-			fmt.Fprintf(stderr, "update --plan: encode JSON: %v\n", err)
+		if err := writeJSON(stdout, result); err != nil {
+			fmt.Fprintf(stderr, "update: encode JSON: %v\n", err)
 			return 1
 		}
 		return 0
 	}
-	writePlan(stdout, updatePlan)
+	if len(result.ChangedPages) == 0 {
+		fmt.Fprintf(stdout, "update: evaluated %d pages; page bytes already current\n", len(result.EvaluatedPages))
+	} else {
+		fmt.Fprintf(stdout, "update: wrote %s\n", strings.Join(result.ChangedPages, ", "))
+	}
+	fmt.Fprintf(stdout, "update: verified %d pages with %d warnings\n", result.Verification.Pages, len(result.Verification.Warnings))
 	return 0
+}
+
+func currentPageOutputs(baseDir string, dependencies []update.PageDependency) (map[string]string, error) {
+	outputs := make(map[string]string, len(dependencies))
+	for _, dependency := range dependencies {
+		pagePath := filepath.Join(baseDir, "wiki", filepath.FromSlash(dependency.Page))
+		info, err := os.Lstat(pagePath)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("page %s is not a real regular file", dependency.Page)
+		}
+		content, err := os.ReadFile(pagePath)
+		if err != nil {
+			return nil, err
+		}
+		outputs[dependency.Page] = update.HashBytes(content)
+	}
+	return outputs, nil
+}
+
+func applySuccessfulStateFallback(baseDir string, dependencies update.DependencyState, outputs map[string]string, options *update.PlanOptions) error {
+	successful, err := update.LoadSuccessfulState(baseDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	reason := ""
+	if err != nil {
+		reason = "invalid_successful_state"
+	} else {
+		dependencyHash, hashErr := update.DependencyHash(dependencies)
+		if hashErr != nil {
+			return hashErr
+		}
+		if successful.IndexHash != options.Previous.State.IndexHash || successful.PageDependencyHash != dependencyHash || !reflect.DeepEqual(successful.PageOutputs, outputs) {
+			reason = "incomplete_previous_update"
+		}
+	}
+	if reason == "" {
+		return nil
+	}
+	pages, err := existingGeneratedPages(baseDir, options.CurrentGenerators)
+	if err != nil {
+		return err
+	}
+	if len(pages) == 0 {
+		return fmt.Errorf("%s and no generated pages are available for recovery", reason)
+	}
+	options.FallbackPages = pages
+	options.FallbackReason = reason
+	return nil
+}
+
+func planHasPage(plan update.Plan, page string) bool {
+	for _, planned := range plan.Pages {
+		if planned.Page == page {
+			return true
+		}
+	}
+	return false
+}
+
+func writeJSON(output io.Writer, value any) error {
+	encoder := json.NewEncoder(output)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(value)
 }
 
 func writePlan(stdout io.Writer, plan update.Plan) {

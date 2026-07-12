@@ -65,6 +65,20 @@ func TestDependencyHashIsCanonicalAndDoesNotMutateInput(t *testing.T) {
 	}
 }
 
+func TestMergeDependencyStateReplacesPagesWithoutWriting(t *testing.T) {
+	old := validPage("quickstart.md")
+	old.OutputHash = "old"
+	replacement := old
+	replacement.OutputHash = "new"
+	state, err := MergeDependencyState(DependencyState{SchemaVersion: SchemaVersion, Pages: []PageDependency{old}}, []PageDependency{replacement, validPage("source-map.md")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Pages) != 2 || state.Pages[0].OutputHash != "new" || state.Pages[1].Page != "source-map.md" {
+		t.Fatalf("merged state = %#v", state)
+	}
+}
+
 func TestDependencyStateRejectsUnsupportedVersionAndUnsafePath(t *testing.T) {
 	base := t.TempDir()
 	if err := os.WriteFile(filepath.Join(base, DependenciesFileName), []byte(`{"schema_version":2,"pages":[]}`), 0o644); err != nil {
@@ -114,6 +128,20 @@ func TestLoadDependenciesReportsMissingFile(t *testing.T) {
 	_, err := LoadDependencies(t.TempDir())
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("err = %v, want os.ErrNotExist", err)
+	}
+}
+
+func TestLoadDependenciesRejectsSymlink(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(target, []byte(`{"schema_version":1,"pages":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(base, DependenciesFileName)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := LoadDependencies(base); err == nil || !strings.Contains(err.Error(), "real regular file") {
+		t.Fatalf("LoadDependencies error = %v, want symlink refusal", err)
 	}
 }
 

@@ -81,6 +81,15 @@ func PrepareMergedDependencies(baseDir string, pages []PageDependency) (Dependen
 		return DependencyState{}, err
 	}
 
+	return MergeDependencyState(state, pages)
+}
+
+// MergeDependencyState returns a canonical copy with the supplied page records
+// replacing records of the same name.
+func MergeDependencyState(state DependencyState, pages []PageDependency) (DependencyState, error) {
+	if state.SchemaVersion == 0 {
+		state.SchemaVersion = SchemaVersion
+	}
 	byPage := make(map[string]PageDependency, len(state.Pages)+len(pages))
 	for _, page := range state.Pages {
 		byPage[page.Page] = page
@@ -313,6 +322,13 @@ func uniqueSymbols(values []SymbolDependency) []SymbolDependency {
 }
 
 func readJSON(file string, target any) error {
+	info, err := os.Lstat(file)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("read %s: expected a real regular file", file)
+	}
 	content, err := os.ReadFile(file)
 	if err != nil {
 		return err

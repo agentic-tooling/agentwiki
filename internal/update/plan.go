@@ -40,13 +40,14 @@ type Plan struct {
 }
 
 type PlanOptions struct {
-	Previous          index.Loaded
-	Current           index.Snapshot
-	Dependencies      []PageDependency
-	FallbackPages     []string
-	FallbackReason    string
-	CurrentGenerators map[string]string
-	CurrentHarness    string
+	Previous           index.Loaded
+	Current            index.Snapshot
+	Dependencies       []PageDependency
+	FallbackPages      []string
+	FallbackReason     string
+	CurrentGenerators  map[string]string
+	CurrentHarness     string
+	CurrentPageOutputs map[string]string
 }
 
 func BuildPlan(opts PlanOptions) (Plan, error) {
@@ -90,7 +91,7 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 		}
 	} else {
 		for _, dependency := range opts.Dependencies {
-			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness)
+			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentPageOutputs, before, gitHead(opts.Previous.Git))
 			if len(reasons) > 0 {
 				plan.Pages = append(plan.Pages, PagePlan{Page: dependency.Page, Reasons: reasons})
 			}
@@ -212,7 +213,7 @@ func groupRecords[T any](records []T, key func(T) string) map[string][]T {
 	return groups
 }
 
-func pageReasons(dependency PageDependency, changes []Change, generators map[string]string, currentHarness string) []Reason {
+func pageReasons(dependency PageDependency, changes []Change, generators map[string]string, currentHarness string, outputs map[string]string, currentIndexHash, currentSourceHead string) []Reason {
 	reasons := make(map[string]Reason)
 	add := func(code, input string) {
 		reason := Reason{Code: code, Input: input}
@@ -255,6 +256,19 @@ func pageReasons(dependency PageDependency, changes []Change, generators map[str
 	}
 	if dependency.Kind == "harness" && currentHarness != "" && dependency.Harness != currentHarness {
 		add("harness_changed", currentHarness)
+	}
+	if dependency.IndexHash != currentIndexHash {
+		add("dependency_index_changed", currentIndexHash)
+	}
+	if dependency.SourceHead != "" && currentSourceHead != "" && dependency.SourceHead != currentSourceHead {
+		add("source_head_changed", currentSourceHead)
+	}
+	if outputs != nil {
+		if output, ok := outputs[dependency.Page]; !ok {
+			add("page_output_missing", dependency.Page)
+		} else if output != dependency.OutputHash {
+			add("page_output_changed", dependency.Page)
+		}
 	}
 	result := make([]Reason, 0, len(reasons))
 	for _, reason := range reasons {
