@@ -38,13 +38,24 @@ type Result struct {
 }
 
 func Run(ctx context.Context, opts Options) (Result, error) {
-	cfg := opts.Config
-	if cfg.WikiDir == "" {
-		cfg = config.Default()
-	}
-	paths, err := candidatePaths(opts.Root)
+	snapshot, err := Collect(ctx, opts)
 	if err != nil {
 		return Result{}, err
+	}
+	baseDir := filepath.Join(opts.Root, filepath.FromSlash(effectiveConfig(opts.Config).WikiDir))
+	state, err := index.WriteSnapshot(baseDir, snapshot, time.Now().UTC())
+	if err != nil {
+		return Result{}, fmt.Errorf("write index: %w", err)
+	}
+	return Result{State: state, FileCount: len(snapshot.Files), ErrorCount: len(snapshot.Errors)}, nil
+}
+
+// Collect builds the current index snapshot without writing repository state.
+func Collect(ctx context.Context, opts Options) (index.Snapshot, error) {
+	cfg := effectiveConfig(opts.Config)
+	paths, err := candidatePaths(opts.Root, cfg.WikiDir)
+	if err != nil {
+		return index.Snapshot{}, err
 	}
 	var ignoreErr index.IndexError
 	ignored, err := gitevidence.Ignored(ctx, opts.Root, paths)
@@ -59,7 +70,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		OpenFile: opts.OpenFile,
 	})
 	if err != nil {
-		return Result{}, err
+		return index.Snapshot{}, err
 	}
 	if ignoreErr.Stage != "" {
 		walk.Errors = append(walk.Errors, ignoreErr)
@@ -70,10 +81,9 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	}
 	source := sourceindex.ParseFiles(ctx, sourceindex.Options{Root: opts.Root}, walk.Files)
 	walk.Errors = append(walk.Errors, source.Errors...)
-	baseDir := filepath.Join(opts.Root, filepath.FromSlash(cfg.WikiDir))
 	repo := index.RepoInfo{Root: "."}
 	repo.ReadmeSummary = readmeSummary(opts.Root, walk.Files, opts.OpenFile)
-	state, err := index.WriteSnapshot(baseDir, index.Snapshot{
+	return index.CanonicalSnapshot(index.Snapshot{
 		Repo:      repo,
 		Git:       gitInfo,
 		Languages: walk.Languages,
@@ -83,11 +93,19 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		Routes:    source.Routes,
 		Configs:   walk.Configs,
 		Errors:    walk.Errors,
-	}, time.Now().UTC())
-	if err != nil {
-		return Result{}, fmt.Errorf("write index: %w", err)
+	}), nil
+}
+
+func effectiveConfig(cfg config.Config) config.Config {
+	if cfg.WikiDir == "" {
+		cfg = config.Default()
 	}
-	return Result{State: state, FileCount: len(walk.Files), ErrorCount: len(walk.Errors)}, nil
+	cfg.Exclude = append([]string(nil), cfg.Exclude...)
+	wikiDir := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(cfg.WikiDir)), "/")
+	if wikiDir != "" && wikiDir != "." {
+		cfg.Exclude = append(cfg.Exclude, wikiDir+"/**")
+	}
+	return cfg
 }
 
 // readmeSummary extracts the first Markdown paragraph of the repo's root README
@@ -167,8 +185,9 @@ func firstParagraph(content string) string {
 	return strings.TrimSpace(truncated)
 }
 
-func candidatePaths(root string) ([]string, error) {
+func candidatePaths(root, wikiDir string) ([]string, error) {
 	var paths []string
+	wikiDir = strings.TrimSuffix(filepath.ToSlash(filepath.Clean(wikiDir)), "/")
 	err := filepath.WalkDir(root, func(absPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if entry != nil && entry.IsDir() {
@@ -185,7 +204,7 @@ func candidatePaths(root string) ([]string, error) {
 			return nil
 		}
 		if entry.IsDir() {
-			if repoPath == ".git" || repoPath == ".personalwiki" {
+			if repoPath == ".git" || repoPath == ".personalwiki" || repoPath == wikiDir {
 				return filepath.SkipDir
 			}
 			paths = append(paths, repoPath+"/")

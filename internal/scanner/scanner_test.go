@@ -106,6 +106,26 @@ func TestRunWritesDeterministicIndexAndSkipsSecrets(t *testing.T) {
 	}
 }
 
+func TestCollectDoesNotWriteAndExcludesConfiguredWikiDirectory(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	writeFile(t, root, "main.go", "package main\n")
+	writeFile(t, root, "pwdata/index/files.jsonl", "generated artifact\n")
+	cfg := config.Default()
+	cfg.WikiDir = "pwdata"
+
+	snapshot, err := Collect(context.Background(), Options{Root: root, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Files) != 1 || snapshot.Files[0].Path != "main.go" {
+		t.Fatalf("collected files = %#v, want only main.go", snapshot.Files)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".personalwiki")); !os.IsNotExist(err) {
+		t.Fatalf("default artifact directory stat error = %v, want no writes", err)
+	}
+}
+
 // TestRunProducesByteIdenticalIndexTree asserts the whole .personalwiki/index
 // tree (every *.json and *.jsonl) is byte-for-byte identical across two scans
 // of the same repo state. This is the determinism contract, and it covers

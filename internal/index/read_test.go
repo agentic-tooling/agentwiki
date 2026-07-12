@@ -1,6 +1,7 @@
 package index
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -34,5 +35,34 @@ func TestLoad_LongJSONLLineExceeds64KB(t *testing.T) {
 	}
 	if loaded.Symbols[0].Signature != bigSignature {
 		t.Fatalf("oversized signature did not round-trip: got %d bytes, want %d", len(loaded.Symbols[0].Signature), len(bigSignature))
+	}
+}
+
+func TestSnapshotHashMatchesPersistedHashWithoutMutatingInput(t *testing.T) {
+	baseDir := t.TempDir()
+	snapshot := Snapshot{
+		Files: []FileRecord{
+			{Path: "z.go", Kind: FileKindSource, Hash: "z"},
+			{Path: "a.go", Kind: FileKindSource, Hash: "a"},
+		},
+		Symbols: []SymbolRecord{
+			{Name: "Z", File: "z.go", StartLine: 2},
+			{Name: "A", File: "a.go", StartLine: 1},
+		},
+	}
+	original := append([]FileRecord(nil), snapshot.Files...)
+	hash, err := SnapshotHash(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := WriteSnapshot(baseDir, snapshot, time.Unix(0, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hash != state.IndexHash {
+		t.Fatalf("SnapshotHash = %s, persisted hash = %s", hash, state.IndexHash)
+	}
+	if !reflect.DeepEqual(snapshot.Files, original) {
+		t.Fatalf("SnapshotHash or WriteSnapshot mutated input: %#v", snapshot.Files)
 	}
 }

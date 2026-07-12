@@ -22,6 +22,22 @@ type Loaded struct {
 	State     State
 }
 
+// Snapshot returns the persisted index records in the collection form used by
+// the scanner and update planner.
+func (loaded Loaded) Snapshot() Snapshot {
+	return Snapshot{
+		Repo:      loaded.Repo,
+		Git:       loaded.Git,
+		Languages: loaded.Languages,
+		Files:     loaded.Files,
+		Symbols:   loaded.Symbols,
+		Imports:   loaded.Imports,
+		Routes:    loaded.Routes,
+		Configs:   loaded.Configs,
+		Errors:    loaded.Errors,
+	}
+}
+
 func Load(baseDir string) (Loaded, error) {
 	indexDir := filepath.Join(baseDir, "index")
 	var loaded Loaded
