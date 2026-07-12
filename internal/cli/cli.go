@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/agentic-tooling/personalwiki/internal/agentfiles"
 	"github.com/agentic-tooling/personalwiki/internal/config"
 	"github.com/agentic-tooling/personalwiki/internal/harness"
 	"github.com/agentic-tooling/personalwiki/internal/repo"
@@ -21,7 +22,10 @@ const usage = `personalwiki init      [--wiki-dir DIR] [--harness NAME] [--no-ag
 personalwiki scan      [--json] [--changed-only] [--language LANG]
 personalwiki generate  [--harness claude|codex|opencode|none] [--dry-run] [--no-scan]
 personalwiki verify    [--strict] [--json]
+personalwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
 `
+
+const configLocationFile = ".personalwiki/location"
 
 // Run executes the CLI and returns a process exit code.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -39,6 +43,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runGenerate(ctx, args[1:], stdout, stderr)
 	case "verify":
 		return runVerify(args[1:], stdout, stderr)
+	case "agents":
+		return runAgents(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -46,6 +52,50 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage)
 		return 2
 	}
+}
+
+func runAgents(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "install" {
+		fmt.Fprintln(stderr, "agents: expected install subcommand")
+		return 2
+	}
+	fs := flag.NewFlagSet("agents install", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	target := fs.String("target", "all", "assistant target")
+	scope := fs.String("scope", "project", "installation scope")
+	force := fs.Bool("force", false, "normalize complete duplicate managed blocks")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "agents install: unexpected positional arguments")
+		return 2
+	}
+	root, err := repo.FindRootFrom(".", os.Getwd)
+	if err != nil {
+		fmt.Fprintf(stderr, "agents install: %v\n", err)
+		return 1
+	}
+	cfg, err := loadConfig(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "agents install: %v\n", err)
+		return 1
+	}
+	result, err := agentfiles.Install(ctx, agentfiles.Options{
+		Root: root, Config: cfg, Target: *target, Scope: *scope, Force: *force,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "agents install: %v\n", err)
+		return 1
+	}
+	for _, file := range result.Files {
+		if file.Changed {
+			fmt.Fprintf(stdout, "agents install: updated %s\n", file.Path)
+		} else {
+			fmt.Fprintf(stdout, "agents install: already installed in %s\n", file.Path)
+		}
+	}
+	return 0
 }
 
 func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -69,9 +119,17 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	cfg.WikiDir = *wikiDir
 	cfg.Harness = *harness
 	cfg.NoAgentFiles = *noAgentFiles
+	if err := validateWikiDir(cfg.WikiDir); err != nil {
+		fmt.Fprintf(stderr, "init: %v\n", err)
+		return 1
+	}
 
 	if err := config.Init(ctx, root, cfg, config.InitOptions{Force: *force}); err != nil {
 		fmt.Fprintf(stderr, "init: %v\n", err)
+		return 1
+	}
+	if err := writeConfigLocation(root, cfg.WikiDir); err != nil {
+		fmt.Fprintf(stderr, "init: write config location: %v\n", err)
 		return 1
 	}
 
@@ -206,13 +264,50 @@ func generationHarness(name string) harness.Harness {
 
 func loadConfig(root string) (config.Config, error) {
 	cfg := config.Default()
+	locationPath := filepath.Join(root, filepath.FromSlash(configLocationFile))
+	if content, err := os.ReadFile(locationPath); err == nil {
+		wikiDir := strings.TrimSpace(string(content))
+		if err := validateWikiDir(wikiDir); err != nil {
+			return config.Config{}, fmt.Errorf("invalid config location: %w", err)
+		}
+		cfg.WikiDir = filepath.ToSlash(wikiDir)
+	} else if !os.IsNotExist(err) {
+		return config.Config{}, err
+	}
 	configPath := filepath.Join(root, filepath.FromSlash(cfg.WikiDir), "config.yaml")
 	if loaded, err := config.Load(configPath); err == nil {
+		if loaded.WikiDir != cfg.WikiDir {
+			return config.Config{}, fmt.Errorf("config wiki_dir %q does not match location %q", loaded.WikiDir, cfg.WikiDir)
+		}
 		return loaded, nil
 	} else if !os.IsNotExist(err) {
 		return config.Config{}, err
 	}
 	return cfg, nil
+}
+
+func writeConfigLocation(root, wikiDir string) error {
+	locationPath := filepath.Join(root, filepath.FromSlash(configLocationFile))
+	if wikiDir == config.Default().WikiDir {
+		if err := os.Remove(locationPath); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := validateWikiDir(wikiDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(locationPath), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(locationPath, []byte(filepath.ToSlash(wikiDir)+"\n"), 0o644)
+}
+
+func validateWikiDir(wikiDir string) error {
+	if wikiDir == "" || filepath.IsAbs(wikiDir) || filepath.Clean(wikiDir) != wikiDir || wikiDir == "." || wikiDir == ".." || strings.HasPrefix(wikiDir, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("wiki directory %q must be a clean project-relative path", wikiDir)
+	}
+	return nil
 }
 
 func runVerify(args []string, stdout, stderr io.Writer) int {
