@@ -30,6 +30,42 @@ func TestRunRequiresCommand(t *testing.T) {
 	}
 }
 
+func TestVersionCommandsAreIdenticalStdoutOnlyOutsideRepo(t *testing.T) {
+	dir := t.TempDir()
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var longOut, longErr bytes.Buffer
+	if code := Run(context.Background(), []string{"version"}, &longOut, &longErr); code != 0 {
+		t.Fatalf("Run(version) code = %d, stderr = %q", code, longErr.String())
+	}
+	var flagOut, flagErr bytes.Buffer
+	if code := Run(context.Background(), []string{"--version"}, &flagOut, &flagErr); code != 0 {
+		t.Fatalf("Run(--version) code = %d, stderr = %q", code, flagErr.String())
+	}
+	if longErr.Len() != 0 || flagErr.Len() != 0 {
+		t.Fatalf("stderr version=%q --version=%q, want empty", longErr.String(), flagErr.String())
+	}
+	if longOut.String() != flagOut.String() {
+		t.Fatalf("version output mismatch:\nversion=%q\n--version=%q", longOut.String(), flagOut.String())
+	}
+	for _, want := range []string{"agentwiki ", "go:", "os/arch:"} {
+		if !strings.Contains(longOut.String(), want) {
+			t.Fatalf("version output = %q, want %q", longOut.String(), want)
+		}
+	}
+}
+
 func TestInitWritesConfigAndDirs(t *testing.T) {
 	dir := t.TempDir()
 	oldwd, err := os.Getwd()
