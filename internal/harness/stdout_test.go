@@ -90,7 +90,7 @@ func TestOpenCodeDetectAndGenerate(t *testing.T) {
 func TestOpenCodeRejectsPromptAboveArgLimit(t *testing.T) {
 	runner := fakeRunner{}
 	result, err := (OpenCode{Runner: &runner}).Generate(context.Background(), RunRequest{
-		Prompt:  strings.Repeat("x", maxPromptArgBytes+1),
+		Prompt:  strings.Repeat("x", MaxPromptArgBytes+1),
 		Timeout: time.Second,
 	})
 	if err == nil || !strings.Contains(err.Error(), "maximum positional prompt") {

@@ -16,7 +16,7 @@ type stdoutAdapter struct {
 	runner    CommandRunner
 }
 
-const maxPromptArgBytes = 120 * 1024
+const MaxPromptArgBytes = 120 * 1024
 
 func (h stdoutAdapter) detect(ctx context.Context) (Info, error) {
 	result, err := h.commandRunner().Run(ctx, "", h.command, []string{"--version"}, nil, "", defaultDetectTimeout)
@@ -45,14 +45,14 @@ func (h stdoutAdapter) generate(ctx context.Context, req RunRequest) (RunResult,
 	auditEnv := auditableHarnessEnv(h.env)
 	stdin := req.Prompt
 	if h.promptArg {
-		if len(req.Prompt) > maxPromptArgBytes {
+		if len(req.Prompt) > MaxPromptArgBytes {
 			return RunResult{
 				Harness: h.name,
 				Page:    req.Page,
 				Command: h.command,
 				Args:    append(recordedArgs, "<prompt>"),
 				Env:     auditEnv,
-			}, fmt.Errorf("%s prompt is %d bytes; maximum positional prompt is %d bytes", h.name, len(req.Prompt), maxPromptArgBytes)
+			}, fmt.Errorf("%s prompt is %d bytes; maximum positional prompt is %d bytes", h.name, len(req.Prompt), MaxPromptArgBytes)
 		}
 		args = append(args, req.Prompt)
 		recordedArgs = append(recordedArgs, "<prompt>")

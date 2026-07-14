@@ -234,7 +234,12 @@ func TestGenerateHarnessRollsBackWhenSuccessRunCannotBeRecorded(t *testing.T) {
 		t.Fatal(readErr)
 	}
 	if len(state.Pages) != 2 {
-		t.Fatalf("dependency pages = %#v, want only deterministic pages after rollback", state.Pages)
+		t.Fatalf("dependency pages = %#v, want only deterministic pages after architecture rollback", state.Pages)
+	}
+	for _, page := range []string{"quickstart.md", "source-map.md"} {
+		if _, statErr := os.Stat(filepath.Join(baseDir, "wiki", page)); statErr != nil {
+			t.Fatalf("%s stat error = %v, want deterministic page preserved", page, statErr)
+		}
 	}
 }
 

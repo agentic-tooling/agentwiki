@@ -138,7 +138,7 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
-	runDir, err := writeHarnessAudit(baseDir, audit, nil)
+	runDirs, err := writeHarnessAudit(baseDir, audit, nil)
 	if err != nil {
 		return UpdateResult{}, rollbackAfter(err, rollback)
 	}
@@ -147,9 +147,9 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	// a missing successful run.
 	if err := update.WriteSuccessfulState(baseDir, successful); err != nil {
 		cause := err
-		if runDir != "" {
+		for _, runDir := range runDirs {
 			if removeErr := os.RemoveAll(runDir); removeErr != nil {
-				cause = errors.Join(cause, fmt.Errorf("remove uncommitted harness audit: %w", removeErr))
+				cause = errors.Join(cause, fmt.Errorf("remove uncommitted harness audit %s: %w", runDir, removeErr))
 			}
 		}
 		return UpdateResult{}, rollbackAfter(cause, rollback)

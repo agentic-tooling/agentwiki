@@ -28,12 +28,15 @@ type Info struct {
 }
 
 type RunRequest struct {
-	RepoRoot string
-	WorkDir  string
-	IndexDir string
-	Page     string
-	Prompt   string
-	Timeout  time.Duration
+	RepoRoot    string
+	WorkDir     string
+	IndexDir    string
+	Page        string
+	Prompt      string
+	AuditPrompt string
+	Timeout     time.Duration
+	Purpose     string
+	Attempt     int
 }
 
 type RunResult struct {
@@ -118,6 +121,8 @@ func exitCode(err error) int {
 type RunRecord struct {
 	Harness     string    `json:"harness"`
 	Page        string    `json:"page"`
+	Purpose     string    `json:"purpose,omitempty"`
+	Attempt     int       `json:"attempt,omitempty"`
 	IndexDir    string    `json:"index_dir"`
 	Command     string    `json:"command,omitempty"`
 	Args        []string  `json:"args,omitempty"`
@@ -138,16 +143,26 @@ func WriteRun(baseDir string, req RunRequest, result RunResult, runErr error, st
 	if started.IsZero() {
 		started = time.Now().UTC()
 	}
-	runDir := filepath.Join(baseDir, "runs", runID(started, req.Page))
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
+	runsDir := filepath.Join(baseDir, "runs")
+	if err := os.MkdirAll(runsDir, 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(runDir, "prompt.md"), []byte(req.Prompt), 0o644); err != nil {
+	runDir, err := createRunDir(runsDir, runID(started, req.Page, req.Purpose, req.Attempt))
+	if err != nil {
+		return "", err
+	}
+	auditPrompt := req.Prompt
+	if req.AuditPrompt != "" {
+		auditPrompt = req.AuditPrompt
+	}
+	if err := os.WriteFile(filepath.Join(runDir, "prompt.md"), []byte(auditPrompt), 0o644); err != nil {
 		return "", fmt.Errorf("write run prompt: %w", err)
 	}
 	record := RunRecord{
 		Harness:     result.Harness,
 		Page:        req.Page,
+		Purpose:     req.Purpose,
+		Attempt:     req.Attempt,
 		IndexDir:    filepath.ToSlash(req.IndexDir),
 		Command:     result.Command,
 		Args:        result.Args,
@@ -176,13 +191,39 @@ func WriteRun(baseDir string, req RunRequest, result RunResult, runErr error, st
 	return runDir, nil
 }
 
-func runID(started time.Time, page string) string {
+func createRunDir(parent, base string) (string, error) {
+	for i := 0; ; i++ {
+		name := base
+		if i > 0 {
+			name = fmt.Sprintf("%s-%d", base, i+1)
+		}
+		runDir := filepath.Join(parent, name)
+		if err := os.Mkdir(runDir, 0o755); err == nil {
+			return runDir, nil
+		} else if !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+	}
+}
+
+func runID(started time.Time, page, purpose string, attempt int) string {
 	safePage := strings.NewReplacer("/", "-", "\\", "-", ".", "-").Replace(page)
 	safePage = strings.Trim(safePage, "-")
 	if safePage == "" {
 		safePage = "page"
 	}
-	return started.UTC().Format("20060102T150405.000000000Z") + "-" + safePage
+	parts := []string{started.UTC().Format("20060102T150405.000000000Z"), safePage}
+	if purpose != "" {
+		safePurpose := strings.NewReplacer("/", "-", "\\", "-", ".", "-").Replace(purpose)
+		safePurpose = strings.Trim(safePurpose, "-")
+		if safePurpose != "" {
+			parts = append(parts, safePurpose)
+		}
+	}
+	if attempt > 0 {
+		parts = append(parts, fmt.Sprintf("attempt-%02d", attempt))
+	}
+	return strings.Join(parts, "-")
 }
 
 func redacted(value string) string {
