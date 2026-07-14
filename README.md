@@ -6,15 +6,22 @@ evidence-backed Markdown wiki using a coding-agent CLI you already have installe
 (Claude Code, Codex, OpenCode — no API key), and verifies that every claim in the
 wiki still resolves to real source.
 
-## CLI (v0)
+## Quickstart
 
+From the root of a Git repository:
+
+```sh
+personalwiki init --harness opencode
+personalwiki generate
+personalwiki agents install --target codex
+personalwiki verify --strict
 ```
-personalwiki init
-personalwiki scan                      # deterministic index -> .personalwiki/index/*
-personalwiki generate --harness none   # wiki from the index, no LLM
-personalwiki generate --harness claude  # also: codex, opencode
-personalwiki verify --strict           # every citation must resolve to real source
-```
+
+`init` saves OpenCode as the generation harness. `generate` scans the repository
+and writes the complete wiki. `agents install` adds repository instructions so
+future Codex sessions use the wiki before broad source exploration. The harness
+and instruction target can be different. `verify --strict` confirms that every
+generated citation resolves against the index.
 
 `quickstart.md` and `source-map.md` are deterministic. `architecture.md` is the
 only harness-generated page, so one harness invocation is normal; two audit

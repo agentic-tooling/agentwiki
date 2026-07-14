@@ -34,10 +34,47 @@ personalwiki --help
 Cross-compilation requires a matching cross C toolchain. A pure `GOOS`/`GOARCH`
 build is not sufficient because the parser dependencies use CGO.
 
-## Try the deterministic workflow
+## Generate a wiki for future agent sessions
 
 Start with a clean repository or a disposable branch so that the generated
 artifacts are easy to inspect and remove:
+
+```sh
+cd /path/to/project
+personalwiki init --harness opencode
+personalwiki generate
+personalwiki agents install --target codex
+personalwiki verify --strict
+```
+
+This is the shortest complete workflow:
+
+- `init --harness opencode` saves OpenCode as the default generator.
+- `generate` scans the repository and writes `quickstart.md`, `source-map.md`,
+  and the harness-generated `architecture.md`.
+- `agents install --target codex` adds repository instructions that direct
+  future Codex sessions to the wiki and index before broad source exploration.
+- `verify --strict` confirms that every generated citation resolves against the
+  persisted index.
+
+The harness and instruction target have different jobs and do not need to
+match. The harness generates `architecture.md`; the target selects which future
+agent sessions receive repository guidance. Codex and OpenCode both use
+`AGENTS.md`, while Claude uses `CLAUDE.md`.
+
+`generate` runs a fresh scan by default. You do not need to run `scan` first.
+The separate command is useful when you only want to inspect or refresh the
+machine-readable index:
+
+```sh
+personalwiki scan
+personalwiki scan --json
+```
+
+### Generate without an agent CLI
+
+Use the deterministic workflow when you do not want PersonalWiki to invoke an
+agent CLI:
 
 ```sh
 cd /path/to/project
@@ -45,14 +82,6 @@ personalwiki init --harness none
 personalwiki generate
 personalwiki agents install --target codex
 personalwiki verify --strict
-```
-
-`generate` runs a fresh scan by default. The separate `scan` command is useful
-when you only want to inspect or refresh the machine-readable index:
-
-```sh
-personalwiki scan
-personalwiki scan --json
 ```
 
 The deterministic generator writes:
