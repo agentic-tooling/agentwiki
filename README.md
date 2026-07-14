@@ -28,9 +28,16 @@ CGO_ENABLED=1 go build ./...
 Cross-compilation therefore needs a matching cross C toolchain (e.g. a musl or
 mingw-w64 cross-compiler) rather than a pure-Go `GOOS`/`GOARCH` switch.
 
+## Documentation
+
+See [Using PersonalWiki](docs/usage.md) for installation, first-run workflows,
+agent harnesses, surgical updates, citation verification, configuration, and
+current limitations.
+
 ## Status
 
-Pre-implementation.
+The core v0 workflow is implemented. Some reserved CLI flags and broader
+language coverage remain follow-up work; see the usage guide for details.
 
 ## License
 
