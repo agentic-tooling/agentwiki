@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
 func TestBuildPlanMapsChangedInputsToAffectedPages(t *testing.T) {

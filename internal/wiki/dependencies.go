@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"sort"
 
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/update"
-	"github.com/agentic-tooling/personalwiki/internal/verify"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
 
 const (

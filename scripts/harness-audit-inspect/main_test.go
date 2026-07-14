@@ -9,10 +9,10 @@ import (
 
 func TestInspectCustomWikiLocationParsesCompactJSONAndRedactsSensitiveFields(t *testing.T) {
 	repo := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repo, ".personalwiki"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(repo, ".agentwiki"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".personalwiki", "location"), []byte("pwdata\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".agentwiki", "location"), []byte("pwdata\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runDir := filepath.Join(repo, "pwdata", "runs", "run-1")
@@ -79,7 +79,7 @@ func TestFormatRecordRedactsErrorAndEscapesControlCharacters(t *testing.T) {
 
 func TestInspectRejectsMalformedJSONWithActionableError(t *testing.T) {
 	repo := t.TempDir()
-	runDir := filepath.Join(repo, ".personalwiki", "runs", "run-1")
+	runDir := filepath.Join(repo, ".agentwiki", "runs", "run-1")
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -96,12 +96,50 @@ func TestInspectRejectsMalformedJSONWithActionableError(t *testing.T) {
 	}
 }
 
-func TestInspectRejectsUnsafeWikiLocation(t *testing.T) {
+func TestInspectReadsLegacyStateWhenItIsOnlyActiveState(t *testing.T) {
 	repo := t.TempDir()
+	runDir := filepath.Join(repo, ".personalwiki", "runs", "run-1")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	record := `{"harness":"opencode","page":"architecture.md","purpose":"initial","attempt":1,"exit_code":0,"started_at":"2026-07-14T12:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(runDir, "result.json"), []byte(record), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	lines, err := inspect(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], `harness="opencode"`) {
+		t.Fatalf("lines = %v, want legacy audit summary", lines)
+	}
+}
+
+func TestInspectRejectsBothStateRoots(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agentwiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(repo, ".personalwiki"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".personalwiki", "location"), []byte("../outside\n"), 0o644); err != nil {
+
+	_, err := inspect(repo)
+	if err == nil {
+		t.Fatal("inspect accepted both state roots")
+	}
+	if !strings.Contains(err.Error(), ".agentwiki") || !strings.Contains(err.Error(), ".personalwiki") {
+		t.Fatalf("error = %v, want both-root ambiguity", err)
+	}
+}
+
+func TestInspectRejectsUnsafeWikiLocation(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".agentwiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".agentwiki", "location"), []byte("../outside\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -114,13 +152,13 @@ func TestInspectRejectsUnsafeWikiLocation(t *testing.T) {
 	}
 }
 
-func TestInspectRejectsSymlinkedPersonalWikiDirectory(t *testing.T) {
+func TestInspectRejectsSymlinkedAgentWikiDirectory(t *testing.T) {
 	repo := t.TempDir()
 	external := t.TempDir()
 	if err := os.WriteFile(filepath.Join(external, "location"), []byte("pwdata\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(external, filepath.Join(repo, ".personalwiki")); err != nil {
+	if err := os.Symlink(external, filepath.Join(repo, ".agentwiki")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,10 +170,10 @@ func TestInspectRejectsSymlinkedPersonalWikiDirectory(t *testing.T) {
 
 func TestInspectRejectsSymlinkedCustomWikiPathComponent(t *testing.T) {
 	repo := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repo, ".personalwiki"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(repo, ".agentwiki"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".personalwiki", "location"), []byte("linked/pwdata\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".agentwiki", "location"), []byte("linked/pwdata\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	external := t.TempDir()

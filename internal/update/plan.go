@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
 type Change struct {

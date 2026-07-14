@@ -10,12 +10,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/config"
 )
 
 const (
-	startMarker = "<!-- personalwiki:start -->"
-	endMarker   = "<!-- personalwiki:end -->"
+	startMarker       = "<!-- agentwiki:start -->"
+	endMarker         = "<!-- agentwiki:end -->"
+	legacyStartMarker = "<!-- personalwiki:start -->"
+	legacyEndMarker   = "<!-- personalwiki:end -->"
 )
 
 type Options struct {
@@ -78,7 +80,7 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	block := managedBlock(wikiDir)
+	block := managedBlock(wikiDir, architectureAvailable(opts.Root, wikiDir))
 	prepared := make([]preparedFile, 0, len(targets))
 	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
@@ -108,20 +110,31 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	return result, nil
 }
 
-func managedBlock(wikiDir string) string {
-	return strings.Join([]string{
+func managedBlock(wikiDir string, includeArchitecture bool) string {
+	lines := []string{
 		startMarker,
-		"## PersonalWiki",
+		"## AgentWiki",
 		"",
 		"- Read `" + path.Join(wikiDir, "wiki", "quickstart.md") + "` before broad repository exploration.",
 		"- Use `" + path.Join(wikiDir, "wiki", "source-map.md") + "` and `" + path.Join(wikiDir, "index") + "/` to locate files, symbols, routes, and imports.",
+	}
+	if includeArchitecture {
+		lines = append(lines, "- Read `"+path.Join(wikiDir, "wiki", "architecture.md")+"` for the generated architecture overview, then verify claims against cited source.")
+	}
+	lines = append(lines,
 		"- Treat generated wiki content as evidence-backed orientation, then follow its citations to source.",
 		"- Do not edit generated wiki pages directly unless explicitly asked to maintain them.",
 		"- Never cite or document secret-like files.",
-		"- After wiki maintenance, run `personalwiki verify --strict`.",
+		"- After wiki maintenance, run `agentwiki verify --strict`.",
 		endMarker,
 		"",
-	}, "\n")
+	)
+	return strings.Join(lines, "\n")
+}
+
+func architectureAvailable(root, wikiDir string) bool {
+	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(wikiDir), "wiki", "architecture.md"))
+	return err == nil && info.Mode().IsRegular()
 }
 
 func targetFiles(target string) ([]string, error) {
@@ -242,6 +255,7 @@ func renderFile(content, block string, force bool) (string, error) {
 func managedBlockRanges(content string) ([]blockRange, error) {
 	type token struct {
 		kind      string
+		family    string
 		lineStart int
 		lineEnd   int
 	}
@@ -256,11 +270,16 @@ func managedBlockRanges(content string) ([]blockRange, error) {
 		line := strings.TrimSpace(strings.TrimSuffix(content[offset:lineEnd], "\n"))
 		switch line {
 		case startMarker:
-			tokens = append(tokens, token{kind: "start", lineStart: offset, lineEnd: lineEnd})
+			tokens = append(tokens, token{kind: "start", family: "agentwiki", lineStart: offset, lineEnd: lineEnd})
 		case endMarker:
-			tokens = append(tokens, token{kind: "end", lineStart: offset, lineEnd: lineEnd})
+			tokens = append(tokens, token{kind: "end", family: "agentwiki", lineStart: offset, lineEnd: lineEnd})
+		case legacyStartMarker:
+			tokens = append(tokens, token{kind: "start", family: "personalwiki", lineStart: offset, lineEnd: lineEnd})
+		case legacyEndMarker:
+			tokens = append(tokens, token{kind: "end", family: "personalwiki", lineStart: offset, lineEnd: lineEnd})
 		default:
-			if strings.Contains(line, startMarker) || strings.Contains(line, endMarker) {
+			if strings.Contains(line, startMarker) || strings.Contains(line, endMarker) ||
+				strings.Contains(line, legacyStartMarker) || strings.Contains(line, legacyEndMarker) {
 				return nil, errors.New("managed marker must be on its own line")
 			}
 		}
@@ -269,6 +288,7 @@ func managedBlockRanges(content string) ([]blockRange, error) {
 
 	var ranges []blockRange
 	open := -1
+	openFamily := ""
 	for _, token := range tokens {
 		switch token.kind {
 		case "start":
@@ -276,12 +296,17 @@ func managedBlockRanges(content string) ([]blockRange, error) {
 				return nil, errors.New("nested managed start marker")
 			}
 			open = token.lineStart
+			openFamily = token.family
 		case "end":
 			if open < 0 {
 				return nil, errors.New("managed end marker without start marker")
 			}
+			if token.family != openFamily {
+				return nil, errors.New("managed end marker does not match start marker")
+			}
 			ranges = append(ranges, blockRange{start: open, end: token.lineEnd})
 			open = -1
+			openFamily = ""
 		}
 	}
 	if open >= 0 {
@@ -294,7 +319,7 @@ func writeAtomic(file string, content []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(file), ".personalwiki-agent-*")
+	temp, err := os.CreateTemp(filepath.Dir(file), ".agentwiki-agent-*")
 	if err != nil {
 		return err
 	}

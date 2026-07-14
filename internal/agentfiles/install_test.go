@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/config"
 )
 
 func TestInstallCreatesTargetsAndIsIdempotent(t *testing.T) {
@@ -25,7 +25,7 @@ func TestInstallCreatesTargetsAndIsIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(content), startMarker) || !strings.Contains(string(content), ".personalwiki/wiki/quickstart.md") || !strings.Contains(string(content), "verify --strict") {
+		if !strings.Contains(string(content), startMarker) || !strings.Contains(string(content), ".agentwiki/wiki/quickstart.md") || !strings.Contains(string(content), "agentwiki verify --strict") {
 			t.Fatalf("%s = %q, want managed wiki-first block", file, content)
 		}
 	}
@@ -79,7 +79,7 @@ func TestInstallPreservesContentAndReplacesManagedBlock(t *testing.T) {
 }
 
 func TestInstallDuplicateBlocksRequireForce(t *testing.T) {
-	block := managedBlock(".personalwiki")
+	block := managedBlock(".agentwiki", false)
 	content := "before\n" + block + "between\n" + block + "after\n"
 	if _, err := renderFile(content, block, false); err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("err = %v, want duplicate block error", err)
@@ -94,7 +94,7 @@ func TestInstallDuplicateBlocksRequireForce(t *testing.T) {
 }
 
 func TestInstallRejectsMalformedMarkers(t *testing.T) {
-	block := managedBlock(".personalwiki")
+	block := managedBlock(".agentwiki", false)
 	tests := []string{
 		startMarker + "\nmissing end\n",
 		endMarker + "\n",
@@ -105,6 +105,58 @@ func TestInstallRejectsMalformedMarkers(t *testing.T) {
 		if _, err := renderFile(content, block, true); err == nil {
 			t.Fatalf("renderFile(%q) accepted malformed markers", content)
 		}
+	}
+}
+
+func TestInstallMigratesLegacyManagedBlockAndIsIdempotent(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "AGENTS.md")
+	legacy := "# Existing\n\n" + legacyStartMarker + "\n## PersonalWiki\nold block\n" + legacyEndMarker + "\n"
+	if err := os.WriteFile(file, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Install(context.Background(), Options{Root: root, Config: config.Default(), Target: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(first), legacyStartMarker) || strings.Contains(string(first), legacyEndMarker) ||
+		!strings.Contains(string(first), startMarker) || !strings.Contains(string(first), "## AgentWiki") {
+		t.Fatalf("migrated content = %q, want only AgentWiki markers", first)
+	}
+
+	if _, err := Install(context.Background(), Options{Root: root, Config: config.Default(), Target: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(second) != string(first) {
+		t.Fatalf("second install changed migrated block:\nfirst=%q\nsecond=%q", first, second)
+	}
+}
+
+func TestInstallAddsArchitectureGuidanceWhenAvailable(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".agentwiki", "wiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".agentwiki", "wiki", "architecture.md"), []byte("# Architecture\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(context.Background(), Options{Root: root, Config: config.Default(), Target: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), ".agentwiki/wiki/architecture.md") {
+		t.Fatalf("AGENTS.md = %q, want architecture guidance", content)
 	}
 }
 

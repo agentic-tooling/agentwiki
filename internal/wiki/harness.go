@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/harness"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/render"
-	"github.com/agentic-tooling/personalwiki/internal/secrets"
-	"github.com/agentic-tooling/personalwiki/internal/update"
-	"github.com/agentic-tooling/personalwiki/internal/verify"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/harness"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/render"
+	"github.com/agentic-tooling/agentwiki/internal/secrets"
+	"github.com/agentic-tooling/agentwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
 
 const ArchitecturePage = "architecture.md"
@@ -103,7 +103,7 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 
 func ArchitecturePrompt(idx index.Loaded) string {
 	var b strings.Builder
-	b.WriteString("You are generating one PersonalWiki page for this repository.\n\n")
+	b.WriteString("You are generating one AgentWiki page for this repository.\n\n")
 	b.WriteString("Hard contract:\n")
 	b.WriteString("- Use only the index excerpt in this prompt as your source of truth.\n")
 	b.WriteString("- Do NOT read secrets. Do NOT document secret values.\n")

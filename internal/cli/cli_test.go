@@ -12,8 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/update"
 )
 
 func TestRunRequiresCommand(t *testing.T) {
@@ -24,7 +25,7 @@ func TestRunRequiresCommand(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("Run() code = %d, want 2", code)
 	}
-	if !strings.Contains(stderr.String(), "personalwiki init") {
+	if !strings.Contains(stderr.String(), "agentwiki init") {
 		t.Fatalf("stderr = %q, want usage", stderr.String())
 	}
 }
@@ -54,16 +55,16 @@ func TestInitWritesConfigAndDirs(t *testing.T) {
 		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
 	}
 	for _, path := range []string{
-		".personalwiki/config.yaml",
-		".personalwiki/index",
-		".personalwiki/wiki",
-		".personalwiki/runs",
+		".agentwiki/config.yaml",
+		".agentwiki/index",
+		".agentwiki/wiki",
+		".agentwiki/runs",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, path)); err != nil {
 			t.Fatalf("expected %s: %v", path, err)
 		}
 	}
-	if !strings.Contains(stdout.String(), "next: personalwiki scan") {
+	if !strings.Contains(stdout.String(), "next: agentwiki scan") {
 		t.Fatalf("stdout = %q, want next command", stdout.String())
 	}
 }
@@ -101,7 +102,7 @@ func TestAgentsInstallCreatesManagedBlocksAndIsIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(content), "personalwiki:start") || !strings.Contains(string(content), "quickstart.md") {
+		if !strings.Contains(string(content), "agentwiki:start") || !strings.Contains(string(content), "quickstart.md") {
 			t.Fatalf("%s = %q, want managed block", file, content)
 		}
 	}
@@ -211,7 +212,7 @@ func TestAgentsInstallLoadsCustomWikiDirectoryConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(agentContent), "pwdata/wiki/quickstart.md") || strings.Contains(string(agentContent), ".personalwiki/wiki/quickstart.md") {
+	if !strings.Contains(string(agentContent), "pwdata/wiki/quickstart.md") || strings.Contains(string(agentContent), ".agentwiki/wiki/quickstart.md") {
 		t.Fatalf("AGENTS.md = %q, want custom wiki path", agentContent)
 	}
 }
@@ -244,8 +245,8 @@ func TestGenerateHarnessNoneWritesWiki(t *testing.T) {
 		t.Fatalf("stdout = %q, want generated page names", stdout.String())
 	}
 	for _, path := range []string{
-		".personalwiki/wiki/quickstart.md",
-		".personalwiki/wiki/source-map.md",
+		".agentwiki/wiki/quickstart.md",
+		".agentwiki/wiki/source-map.md",
 	} {
 		content, err := os.ReadFile(filepath.Join(dir, path))
 		if err != nil {
@@ -253,6 +254,120 @@ func TestGenerateHarnessNoneWritesWiki(t *testing.T) {
 		}
 		if !strings.Contains(string(content), "main.go") {
 			t.Fatalf("%s = %q, want main.go citation", path, content)
+		}
+	}
+}
+
+func TestLegacyDefaultStateRemainsUsableWithoutRelocation(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.WikiDir = config.LegacyWikiDir
+	if err := config.Init(t.Context(), dir, cfg, config.InitOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"generate", "--harness", "none"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(generate legacy) code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".personalwiki", "wiki", "quickstart.md")); err != nil {
+		t.Fatalf("legacy quickstart missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".agentwiki")); !os.IsNotExist(err) {
+		t.Fatalf(".agentwiki stat error = %v, want no silent relocation", err)
+	}
+}
+
+func TestLegacyCustomLocationPointerRemainsUsableWithoutRelocation(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	cfg := config.Default()
+	cfg.WikiDir = "pwdata"
+	if err := config.Init(t.Context(), dir, cfg, config.InitOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, config.LegacyWikiDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(legacyConfigLocationFile)), []byte("pwdata\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"agents", "install", "--target", "codex"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(agents install legacy custom) code = %d, stderr = %q", code, stderr.String())
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "pwdata/wiki/quickstart.md") || strings.Contains(string(content), ".agentwiki/wiki/quickstart.md") {
+		t.Fatalf("AGENTS.md = %q, want legacy custom location", content)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".agentwiki")); !os.IsNotExist(err) {
+		t.Fatalf(".agentwiki stat error = %v, want no silent relocation", err)
+	}
+}
+
+func TestBothStateRootsReturnActionableAmbiguity(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.MkdirAll(filepath.Join(dir, config.DefaultWikiDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, config.LegacyWikiDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"scan"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("Run(scan) code = %d, want 1", code)
+	}
+	message := stderr.String()
+	for _, want := range []string{config.DefaultWikiDir, config.LegacyWikiDir, "choosing which state to keep"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("stderr = %q, want %q", message, want)
 		}
 	}
 }
@@ -315,14 +430,14 @@ exit 2
 	if !strings.Contains(stdout.String(), "architecture.md") {
 		t.Fatalf("stdout = %q, want architecture page", stdout.String())
 	}
-	page, err := os.ReadFile(filepath.Join(dir, ".personalwiki", "wiki", "architecture.md"))
+	page, err := os.ReadFile(filepath.Join(dir, ".agentwiki", "wiki", "architecture.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(page), "`main.go:1-3`") {
 		t.Fatalf("architecture page = %q, want fake claude citation", page)
 	}
-	matches, err := filepath.Glob(filepath.Join(dir, ".personalwiki", "runs", "*", "result.json"))
+	matches, err := filepath.Glob(filepath.Join(dir, ".agentwiki", "runs", "*", "result.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +519,7 @@ exit 2
 			if code != 0 {
 				t.Fatalf("Run(generate) code = %d, stdout = %q stderr = %q", code, stdout.String(), stderr.String())
 			}
-			page, err := os.ReadFile(filepath.Join(dir, ".personalwiki", "wiki", "architecture.md"))
+			page, err := os.ReadFile(filepath.Join(dir, ".agentwiki", "wiki", "architecture.md"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -450,7 +565,7 @@ func TestVerifyCLIReportsJSONAndStrictExit(t *testing.T) {
 		t.Fatalf("stdout = %q, want verify JSON ok report", stdout.String())
 	}
 
-	brokenPath := filepath.Join(dir, ".personalwiki", "wiki", "broken.md")
+	brokenPath := filepath.Join(dir, ".agentwiki", "wiki", "broken.md")
 	if err := os.WriteFile(brokenPath, []byte("- `missing.go:1-2`\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +622,7 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 	if code := Run(context.Background(), []string{"generate", "--harness", "none"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("Run(generate) code = %d, stderr = %q", code, stderr.String())
 	}
-	beforeNoImpact := snapshotTree(t, filepath.Join(dir, ".personalwiki"))
+	beforeNoImpact := snapshotTree(t, filepath.Join(dir, ".agentwiki"))
 	stdout.Reset()
 	stderr.Reset()
 	if code := Run(context.Background(), []string{"update"}, &stdout, &stderr); code != 0 {
@@ -516,10 +631,10 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 	if !strings.Contains(stdout.String(), "update: already current") {
 		t.Fatalf("stdout = %q, want already current", stdout.String())
 	}
-	if afterNoImpact := snapshotTree(t, filepath.Join(dir, ".personalwiki")); !treeEqual(beforeNoImpact, afterNoImpact) {
-		t.Fatal("no-impact update changed PersonalWiki artifacts")
+	if afterNoImpact := snapshotTree(t, filepath.Join(dir, ".agentwiki")); !treeEqual(beforeNoImpact, afterNoImpact) {
+		t.Fatal("no-impact update changed AgentWiki artifacts")
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".personalwiki", update.SuccessfulStateFile)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, ".agentwiki", update.SuccessfulStateFile)); !os.IsNotExist(err) {
 		t.Fatalf("successful state error = %v, want no-impact update not to create it", err)
 	}
 	stdout.Reset()
@@ -533,7 +648,7 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() { println(\"changed\") }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshotTree(t, filepath.Join(dir, ".personalwiki"))
+	before := snapshotTree(t, filepath.Join(dir, ".agentwiki"))
 
 	stdout.Reset()
 	stderr.Reset()
@@ -559,7 +674,7 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 	if stdout.String() != firstJSON {
 		t.Fatalf("repeated JSON plan changed\nfirst:\n%s\nsecond:\n%s", firstJSON, stdout.String())
 	}
-	after := snapshotTree(t, filepath.Join(dir, ".personalwiki"))
+	after := snapshotTree(t, filepath.Join(dir, ".agentwiki"))
 	if len(after) != len(before) {
 		t.Fatalf("artifact count changed: before=%d after=%d", len(before), len(after))
 	}
@@ -576,10 +691,10 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 	if !strings.Contains(stdout.String(), "update: wrote") || !strings.Contains(stdout.String(), "update: verified") {
 		t.Fatalf("stdout = %q, want write and verify summary", stdout.String())
 	}
-	if _, err := update.LoadSuccessfulState(filepath.Join(dir, ".personalwiki")); err != nil {
+	if _, err := update.LoadSuccessfulState(filepath.Join(dir, ".agentwiki")); err != nil {
 		t.Fatalf("load successful update state: %v", err)
 	}
-	statePath := filepath.Join(dir, ".personalwiki", update.SuccessfulStateFile)
+	statePath := filepath.Join(dir, ".agentwiki", update.SuccessfulStateFile)
 	goodState, err := os.ReadFile(statePath)
 	if err != nil {
 		t.Fatal(err)
@@ -602,11 +717,11 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dependencyPath := filepath.Join(dir, ".personalwiki", update.DependenciesFileName)
+	dependencyPath := filepath.Join(dir, ".agentwiki", update.DependenciesFileName)
 	if err := os.WriteFile(dependencyPath, []byte("not json\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	beforeFallback := snapshotTree(t, filepath.Join(dir, ".personalwiki"))
+	beforeFallback := snapshotTree(t, filepath.Join(dir, ".agentwiki"))
 	stdout.Reset()
 	stderr.Reset()
 	if code := Run(context.Background(), []string{"update", "--plan", "--json"}, &stdout, &stderr); code != 0 {
@@ -623,8 +738,8 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 			t.Fatalf("fallback page = %#v, want invalid metadata reason", page)
 		}
 	}
-	if afterFallback := snapshotTree(t, filepath.Join(dir, ".personalwiki")); !treeEqual(beforeFallback, afterFallback) {
-		t.Fatal("corrupt-metadata planning changed PersonalWiki artifacts")
+	if afterFallback := snapshotTree(t, filepath.Join(dir, ".agentwiki")); !treeEqual(beforeFallback, afterFallback) {
+		t.Fatal("corrupt-metadata planning changed AgentWiki artifacts")
 	}
 
 	stdout.Reset()
@@ -662,11 +777,11 @@ func TestScanWritesIndex(t *testing.T) {
 		t.Fatalf("stdout = %q, want scan JSON", stdout.String())
 	}
 	for _, path := range []string{
-		".personalwiki/index/files.jsonl",
-		".personalwiki/index/git.json",
-		".personalwiki/index/languages.json",
-		".personalwiki/index/errors.jsonl",
-		".personalwiki/state.json",
+		".agentwiki/index/files.jsonl",
+		".agentwiki/index/git.json",
+		".agentwiki/index/languages.json",
+		".agentwiki/index/errors.jsonl",
+		".agentwiki/state.json",
 	} {
 		if _, err := os.Stat(filepath.Join(dir, path)); err != nil {
 			t.Fatalf("expected %s: %v", path, err)
@@ -709,11 +824,11 @@ func TestUpdateRegeneratesAfterExplicitScanAdvancesPersistedIndex(t *testing.T) 
 	if code := Run(context.Background(), []string{"scan"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("Run(scan) code = %d, stderr = %q", code, stderr.String())
 	}
-	persisted, err := index.Load(filepath.Join(dir, ".personalwiki"))
+	persisted, err := index.Load(filepath.Join(dir, ".agentwiki"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	dependencies, err := update.LoadDependencies(filepath.Join(dir, ".personalwiki"))
+	dependencies, err := update.LoadDependencies(filepath.Join(dir, ".agentwiki"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -728,7 +843,7 @@ func TestUpdateRegeneratesAfterExplicitScanAdvancesPersistedIndex(t *testing.T) 
 	if strings.Contains(stdout.String(), "already current") || !strings.Contains(stdout.String(), "update: wrote") {
 		t.Fatalf("stdout = %q, want stale pages regenerated", stdout.String())
 	}
-	updated, err := update.LoadDependencies(filepath.Join(dir, ".personalwiki"))
+	updated, err := update.LoadDependencies(filepath.Join(dir, ".agentwiki"))
 	if err != nil {
 		t.Fatal(err)
 	}

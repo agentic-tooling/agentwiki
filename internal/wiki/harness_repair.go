@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentic-tooling/personalwiki/internal/harness"
-	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/harness"
+	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
 const redactedInvalidDraft = "[redacted: prior invalid harness draft is not persisted]"
@@ -74,7 +74,7 @@ func repairPrompt(originalPrompt string, validationErr error, invalidDraft strin
 func chooseRepairDelimiter(values ...string) string {
 	joined := strings.Join(values, "\n")
 	for i := 1; ; i++ {
-		delimiter := fmt.Sprintf("PERSONALWIKI-REPAIR-BOUNDARY-%04d", i)
+		delimiter := fmt.Sprintf("AGENTWIKI-REPAIR-BOUNDARY-%04d", i)
 		if !strings.Contains(joined, delimiter) {
 			return delimiter
 		}
@@ -83,7 +83,7 @@ func chooseRepairDelimiter(values ...string) string {
 
 func buildRepairPrompt(originalPrompt string, validationErr error, invalidDraft, delimiter string) string {
 	var b strings.Builder
-	b.WriteString("You are repairing one PersonalWiki harness draft that failed strict validation.\n\n")
+	b.WriteString("You are repairing one AgentWiki harness draft that failed strict validation.\n\n")
 	b.WriteString("Rules for the repaired Markdown:\n")
 	b.WriteString("- Return ONLY the Markdown for the requested page. No preamble. No code fence.\n")
 	b.WriteString("- Use only the original index evidence and contract below as source of truth.\n")

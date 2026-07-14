@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/agentic-tooling/personalwiki/internal/cli"
+	"github.com/agentic-tooling/agentwiki/internal/cli"
 )
 
 func main() {

@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/secrets"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/secrets"
 )
 
 type Options struct {
@@ -64,7 +64,7 @@ var symbolCitationRE = regexp.MustCompile("`([^`]+)`\\s+—\\s+`([^`]+)`.*\\(`([
 
 // Run verifies that every citation in the wiki markdown resolves against the
 // index snapshot. It is a pure function of two inputs: the loaded index
-// (.personalwiki/index/*) and the wiki markdown pages (.personalwiki/wiki/*.md).
+// (for example, .agentwiki/index/*) and the generated wiki Markdown pages.
 // It never reads a repository SOURCE file — "real source" here means the
 // snapshot the index captured at scan time, so citations are verified against
 // the index, not the live working tree. To detect that the working tree has

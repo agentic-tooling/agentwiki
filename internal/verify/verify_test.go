@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/scanner"
-	"github.com/agentic-tooling/personalwiki/internal/verify"
-	"github.com/agentic-tooling/personalwiki/internal/wiki"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/scanner"
+	"github.com/agentic-tooling/agentwiki/internal/verify"
+	"github.com/agentic-tooling/agentwiki/internal/wiki"
 )
 
 // TestParseMarkdownCitations feeds ACTUAL renderer output lines (not synthetic
@@ -28,7 +28,7 @@ func TestParseMarkdownCitations(t *testing.T) {
 		"- `GET` `/users` - `routes.ts:12-12` (express)",
 		"- `main.go` imports `gopkg.in/yaml.v3`",
 		"- `main.go` - source file (go)",
-		"- `go build ./...` command, `abc123` hash, and `.personalwiki/index/*.jsonl` glob are not citations",
+		"- `go build ./...` command, `abc123` hash, and `.agentwiki/index/*.jsonl` glob are not citations",
 		"- `README` is not treated as a citation just because it is backticked",
 	}, "\n"))
 
@@ -75,7 +75,7 @@ func TestRunCleanGeneratedWikiPasses(t *testing.T) {
 
 func TestVerifyPagesChecksVirtualReplacements(t *testing.T) {
 	root := fixtureRepo(t)
-	idx, err := index.Load(filepath.Join(root, ".personalwiki"))
+	idx, err := index.Load(filepath.Join(root, ".agentwiki"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestVerifyPagesChecksVirtualReplacements(t *testing.T) {
 		"quickstart.md": []byte(readWikiPage(t, root, "quickstart.md")),
 		"source-map.md": []byte("# Source Map\n\nBroken: `missing.go:1-2`\n"),
 	}
-	report := verify.VerifyPages(".personalwiki/wiki", idx, pages)
+	report := verify.VerifyPages(".agentwiki/wiki", idx, pages)
 	if report.OK || report.Pages != 2 {
 		t.Fatalf("virtual report = %#v, want two pages with an error", report)
 	}
@@ -92,7 +92,7 @@ func TestVerifyPagesChecksVirtualReplacements(t *testing.T) {
 
 func TestRunReportsBrokenCitations(t *testing.T) {
 	root := fixtureRepo(t)
-	writeFile(t, root, ".personalwiki/wiki/broken.md", strings.Join([]string{
+	writeFile(t, root, ".agentwiki/wiki/broken.md", strings.Join([]string{
 		"# Broken",
 		"",
 		"- Missing file: `missing.go:1-2`",
@@ -130,7 +130,7 @@ func TestRunReportsSecretFileCitation(t *testing.T) {
 	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: config.Default(), OpenFile: openFile}); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, root, ".personalwiki/wiki/handedit.md", strings.Join([]string{
+	writeFile(t, root, ".agentwiki/wiki/handedit.md", strings.Join([]string{
 		"# Hand edited",
 		"",
 		"- Secret: `.env:1-99`",
@@ -161,7 +161,7 @@ func TestRunRejectsSymlinkedWikiPage(t *testing.T) {
 	if err := os.WriteFile(target, []byte("outside secret content\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(root, ".personalwiki", "wiki", "leak.md")
+	link := filepath.Join(root, ".agentwiki", "wiki", "leak.md")
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestRunWarnsForGeneratedVendorAndSymbolRangeMismatch(t *testing.T) {
 	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: config.Default()}); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, root, ".personalwiki/wiki/warnings.md", strings.Join([]string{
+	writeFile(t, root, ".agentwiki/wiki/warnings.md", strings.Join([]string{
 		"# Warnings",
 		"",
 		"- Generated: `generated.pb.go:1-1`",
@@ -236,7 +236,7 @@ func fixtureRepo(t *testing.T) string {
 
 func readWikiPage(t *testing.T, root, page string) string {
 	t.Helper()
-	content, err := os.ReadFile(filepath.Join(root, ".personalwiki", "wiki", filepath.FromSlash(page)))
+	content, err := os.ReadFile(filepath.Join(root, ".agentwiki", "wiki", filepath.FromSlash(page)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func rewriteSymbols(t *testing.T, root string, symbols []index.SymbolRecord) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, ".personalwiki", "index", "symbols.jsonl"), []byte(b.String()), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".agentwiki", "index", "symbols.jsonl"), []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

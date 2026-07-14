@@ -12,13 +12,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentic-tooling/personalwiki/internal/update"
-	"github.com/agentic-tooling/personalwiki/internal/wiki"
+	"github.com/agentic-tooling/agentwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/wiki"
 )
 
 func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 	repo := newE2ERepo(t)
-	repo.write(".gitignore", ".personalwiki/\n")
+	repo.write(".gitignore", ".agentwiki/\n")
 	repo.write("main.go", "package main\n\nfunc main() {}\n")
 	repo.write("routes.ts", "import oldClient from \"./old\";\nrouter.get(\"/old\", handler);\n")
 	repo.write("rename.go", "package rename\n\nfunc Old() {}\n")
@@ -29,7 +29,7 @@ func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 	repo.mustRun("agents", "install", "--target", "codex")
 	repo.mustRun("generate", "--harness", "none")
 	agentContent := repo.read("AGENTS.md")
-	if !strings.Contains(agentContent, "personalwiki:start") || !strings.Contains(agentContent, ".personalwiki/index/") {
+	if !strings.Contains(agentContent, "agentwiki:start") || !strings.Contains(agentContent, ".agentwiki/index/") {
 		t.Fatalf("AGENTS.md = %q, want managed wiki/index-first block", agentContent)
 	}
 
@@ -40,7 +40,7 @@ func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 	repo.git("mv", "rename.go", "moved.go")
 	repo.git("rm", "delete.go")
 
-	beforePlan := snapshotTree(t, filepath.Join(repo.root, ".personalwiki"))
+	beforePlan := snapshotTree(t, filepath.Join(repo.root, ".agentwiki"))
 	stdout, _ := repo.mustRun("update", "--plan", "--json")
 	var plan update.Plan
 	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
@@ -72,8 +72,8 @@ func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 			t.Fatalf("plan page %s missing %s:%s: %#v", expected.page, expected.code, expected.input, plan.Pages)
 		}
 	}
-	if afterPlan := snapshotTree(t, filepath.Join(repo.root, ".personalwiki")); !treeEqual(beforePlan, afterPlan) {
-		t.Fatal("update --plan changed PersonalWiki artifacts")
+	if afterPlan := snapshotTree(t, filepath.Join(repo.root, ".agentwiki")); !treeEqual(beforePlan, afterPlan) {
+		t.Fatal("update --plan changed AgentWiki artifacts")
 	}
 
 	stdout, _ = repo.mustRun("update", "--json")
@@ -84,11 +84,11 @@ func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 	if result.AlreadyCurrent || len(result.EvaluatedPages) != 2 || len(result.ChangedPages) == 0 || !result.Verification.OK {
 		t.Fatalf("update result = %#v", result)
 	}
-	if _, err := update.LoadSuccessfulState(filepath.Join(repo.root, ".personalwiki")); err != nil {
+	if _, err := update.LoadSuccessfulState(filepath.Join(repo.root, ".agentwiki")); err != nil {
 		t.Fatalf("load successful state: %v", err)
 	}
 
-	beforeNoop := snapshotTree(t, filepath.Join(repo.root, ".personalwiki"))
+	beforeNoop := snapshotTree(t, filepath.Join(repo.root, ".agentwiki"))
 	stdout, _ = repo.mustRun("update", "--json")
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatalf("decode no-op result: %v\n%s", err, stdout)
@@ -96,14 +96,14 @@ func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 	if !result.AlreadyCurrent || len(result.EvaluatedPages) != 0 || len(result.ChangedPages) != 0 {
 		t.Fatalf("no-op result = %#v", result)
 	}
-	if afterNoop := snapshotTree(t, filepath.Join(repo.root, ".personalwiki")); !treeEqual(beforeNoop, afterNoop) {
-		t.Fatal("no-impact update changed PersonalWiki artifacts")
+	if afterNoop := snapshotTree(t, filepath.Join(repo.root, ".agentwiki")); !treeEqual(beforeNoop, afterNoop) {
+		t.Fatal("no-impact update changed AgentWiki artifacts")
 	}
 }
 
 func TestE2EHarnessFailuresAreRedactedAndNonDestructive(t *testing.T) {
 	repo := newE2ERepo(t)
-	repo.write(".gitignore", ".personalwiki/\n")
+	repo.write(".gitignore", ".agentwiki/\n")
 	repo.write("main.go", "package main\n\nfunc main() {}\n")
 	repo.commit("initial fixture")
 	repo.installFakeCodex()
@@ -112,15 +112,15 @@ func TestE2EHarnessFailuresAreRedactedAndNonDestructive(t *testing.T) {
 	repo.mustRun("generate")
 
 	repo.write("main.go", "package main\n\nfunc main() {}\n\nfunc Changed() {}\n")
-	beforeFailure := finalArtifacts(t, filepath.Join(repo.root, ".personalwiki"))
+	beforeFailure := finalArtifacts(t, filepath.Join(repo.root, ".agentwiki"))
 
 	t.Setenv("PW_FAKE_CODEX_MODE", "fail")
 	_, stderr, code := repo.run("update")
 	if code != 1 || !strings.Contains(stderr, "codex harness") {
 		t.Fatalf("failed update code=%d stderr=%q", code, stderr)
 	}
-	if after := finalArtifacts(t, filepath.Join(repo.root, ".personalwiki")); !reflect.DeepEqual(beforeFailure, after) {
-		t.Fatal("harness command failure changed final PersonalWiki artifacts")
+	if after := finalArtifacts(t, filepath.Join(repo.root, ".agentwiki")); !reflect.DeepEqual(beforeFailure, after) {
+		t.Fatal("harness command failure changed final AgentWiki artifacts")
 	}
 	failedResult := repo.latestRunResult()
 	if strings.Contains(failedResult, "LEAK_TOKEN") || !strings.Contains(failedResult, "[redacted:") || !strings.Contains(failedResult, `"error"`) {
@@ -132,14 +132,14 @@ func TestE2EHarnessFailuresAreRedactedAndNonDestructive(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "not in the index") {
 		t.Fatalf("invalid-citation update code=%d stderr=%q", code, stderr)
 	}
-	if after := finalArtifacts(t, filepath.Join(repo.root, ".personalwiki")); !reflect.DeepEqual(beforeFailure, after) {
-		t.Fatal("invalid harness citation changed final PersonalWiki artifacts")
+	if after := finalArtifacts(t, filepath.Join(repo.root, ".agentwiki")); !reflect.DeepEqual(beforeFailure, after) {
+		t.Fatal("invalid harness citation changed final AgentWiki artifacts")
 	}
 	invalidResult := repo.latestRunResult()
 	if strings.Contains(invalidResult, "Invented behavior") || strings.Contains(invalidResult, `"markdown": "# Architecture`) || !strings.Contains(invalidResult, "[redacted:") {
 		t.Fatalf("invalid-citation run leaked markdown: %s", invalidResult)
 	}
-	if _, err := update.LoadSuccessfulState(filepath.Join(repo.root, ".personalwiki")); !os.IsNotExist(err) {
+	if _, err := update.LoadSuccessfulState(filepath.Join(repo.root, ".agentwiki")); !os.IsNotExist(err) {
 		t.Fatalf("successful state error = %v, want failures not to create it", err)
 	}
 
@@ -148,10 +148,10 @@ func TestE2EHarnessFailuresAreRedactedAndNonDestructive(t *testing.T) {
 	if !strings.Contains(stdout, "architecture.md") || !strings.Contains(stdout, "update: verified") {
 		t.Fatalf("recovery stdout = %q", stdout)
 	}
-	if _, err := update.LoadSuccessfulState(filepath.Join(repo.root, ".personalwiki")); err != nil {
+	if _, err := update.LoadSuccessfulState(filepath.Join(repo.root, ".agentwiki")); err != nil {
 		t.Fatalf("load successful state after recovery: %v", err)
 	}
-	if page := repo.read(".personalwiki/wiki/architecture.md"); !strings.Contains(page, "main.go:1-5") {
+	if page := repo.read(".agentwiki/wiki/architecture.md"); !strings.Contains(page, "main.go:1-5") {
 		t.Fatalf("architecture after recovery = %q", page)
 	}
 }
@@ -278,7 +278,7 @@ esac
 
 func (repo *e2eRepo) latestRunResult() string {
 	repo.t.Helper()
-	matches, err := filepath.Glob(filepath.Join(repo.root, ".personalwiki", "runs", "*", "result.json"))
+	matches, err := filepath.Glob(filepath.Join(repo.root, ".agentwiki", "runs", "*", "result.json"))
 	if err != nil {
 		repo.t.Fatal(err)
 	}

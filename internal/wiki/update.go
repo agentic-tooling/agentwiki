@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/harness"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/update"
-	"github.com/agentic-tooling/personalwiki/internal/verify"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/harness"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
 
 type UpdateOptions struct {
@@ -77,7 +77,7 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		pages = append(pages, pagePlan.Page)
 	}
 	candidates, audit, err := buildCandidates(ctx, candidateOptions{
-		Root: opts.Root, BaseDir: baseDir, IndexDir: filepath.Join(baseDir, "index"), Index: proposed, Pages: pages, Harness: opts.Harness,
+		Root: opts.Root, BaseDir: baseDir, IndexDir: filepath.Join(baseDir, "index"), WikiDir: cfg.WikiDir, Index: proposed, Pages: pages, Harness: opts.Harness,
 	})
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)

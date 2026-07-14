@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
 func SymbolTSV(idx index.Loaded) string {
@@ -34,7 +34,7 @@ func SourceMapMarkdown(idx index.Loaded) string {
 	return b.String()
 }
 
-func QuickstartMarkdown(idx index.Loaded) string {
+func QuickstartMarkdown(idx index.Loaded, wikiDir string) string {
 	var b strings.Builder
 	b.WriteString("# Quickstart\n\n")
 	writeIndexSummary(&b, idx)
@@ -99,9 +99,9 @@ func QuickstartMarkdown(idx index.Loaded) string {
 	b.WriteString("\n")
 
 	b.WriteString("## Generated Artifacts\n\n")
-	b.WriteString("- `.personalwiki/index/*.jsonl` - deterministic machine-readable index files\n")
-	b.WriteString("- `.personalwiki/wiki/source-map.md` - grouped source overview generated from the index\n")
-	b.WriteString("- `.personalwiki/wiki/quickstart.md` - this no-harness quickstart generated from the index\n")
+	fmt.Fprintf(&b, "- `%s/index/*.jsonl` - deterministic machine-readable index files\n", wikiDir)
+	fmt.Fprintf(&b, "- `%s/wiki/source-map.md` - grouped source overview generated from the index\n", wikiDir)
+	fmt.Fprintf(&b, "- `%s/wiki/quickstart.md` - this no-harness quickstart generated from the index\n", wikiDir)
 	return b.String()
 }
 

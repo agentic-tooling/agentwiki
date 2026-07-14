@@ -12,26 +12,41 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/agentic-tooling/personalwiki/internal/agentfiles"
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/harness"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/repo"
-	"github.com/agentic-tooling/personalwiki/internal/scanner"
-	"github.com/agentic-tooling/personalwiki/internal/update"
-	"github.com/agentic-tooling/personalwiki/internal/verify"
-	"github.com/agentic-tooling/personalwiki/internal/wiki"
+	"github.com/agentic-tooling/agentwiki/internal/agentfiles"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/harness"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/repo"
+	"github.com/agentic-tooling/agentwiki/internal/scanner"
+	"github.com/agentic-tooling/agentwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/verify"
+	"github.com/agentic-tooling/agentwiki/internal/wiki"
 )
 
-const usage = `personalwiki init      [--wiki-dir DIR] [--harness NAME] [--no-agent-files] [--force]
-personalwiki scan      [--json] [--changed-only] [--language LANG]
-personalwiki generate  [--harness claude|codex|opencode|none] [--dry-run] [--no-scan]
-personalwiki verify    [--strict] [--json]
-personalwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
-personalwiki update [--plan] [--json]
+const usage = `agentwiki init      [--wiki-dir DIR] [--harness NAME] [--no-agent-files] [--force]
+agentwiki scan      [--json] [--changed-only] [--language LANG]
+agentwiki generate  [--harness claude|codex|opencode|none] [--dry-run] [--no-scan]
+agentwiki verify    [--strict] [--json]
+agentwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
+agentwiki update [--plan] [--json]
 `
 
-const configLocationFile = ".personalwiki/location"
+const (
+	configLocationFile       = config.DefaultWikiDir + "/location"
+	legacyConfigLocationFile = config.LegacyWikiDir + "/location"
+)
+
+type configState struct {
+	defaultWikiDir string
+	locationFile   string
+	legacy         bool
+	active         bool
+}
+
+var (
+	defaultConfigState = configState{defaultWikiDir: config.DefaultWikiDir, locationFile: configLocationFile}
+	legacyConfigState  = configState{defaultWikiDir: config.LegacyWikiDir, locationFile: legacyConfigLocationFile, legacy: true}
+)
 
 // Run executes the CLI and returns a process exit code.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -356,7 +371,7 @@ func runAgents(ctx context.Context, args []string, stdout, stderr io.Writer) int
 func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	wikiDir := fs.String("wiki-dir", ".personalwiki", "directory for PersonalWiki artifacts")
+	wikiDir := fs.String("wiki-dir", config.DefaultWikiDir, "directory for AgentWiki artifacts")
 	harness := fs.String("harness", "none", "default generation harness")
 	noAgentFiles := fs.Bool("no-agent-files", false, "skip assistant instruction block management")
 	force := fs.Bool("force", false, "overwrite existing config")
@@ -368,6 +383,32 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "init: %v\n", err)
 		return 1
+	}
+	state, err := discoverConfigState(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "init: %v\n", err)
+		return 1
+	}
+	wikiDirSet := false
+	fs.Visit(func(item *flag.Flag) {
+		if item.Name == "wiki-dir" {
+			wikiDirSet = true
+		}
+	})
+	if state.active && !wikiDirSet {
+		existing, err := loadConfigState(root, state)
+		if err != nil {
+			fmt.Fprintf(stderr, "init: %v\n", err)
+			return 1
+		}
+		*wikiDir = existing.WikiDir
+	}
+	if state.active && ((state.legacy && *wikiDir == config.DefaultWikiDir) || (!state.legacy && *wikiDir == config.LegacyWikiDir)) {
+		fmt.Fprintf(stderr, "init: refusing to create %s while %s state is active; choose one state directory\n", *wikiDir, state.defaultWikiDir)
+		return 1
+	}
+	if !state.active && *wikiDir == config.LegacyWikiDir {
+		state = legacyConfigState
 	}
 
 	cfg := config.Default()
@@ -383,12 +424,12 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "init: %v\n", err)
 		return 1
 	}
-	if err := writeConfigLocation(root, cfg.WikiDir); err != nil {
+	if err := writeConfigLocation(root, cfg.WikiDir, state); err != nil {
 		fmt.Fprintf(stderr, "init: write config location: %v\n", err)
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "wrote %s/config.yaml\nnext: personalwiki scan\n", *wikiDir)
+	fmt.Fprintf(stdout, "wrote %s/config.yaml\nnext: agentwiki scan\n", *wikiDir)
 	return 0
 }
 
@@ -518,8 +559,50 @@ func generationHarness(name string) harness.Harness {
 }
 
 func loadConfig(root string) (config.Config, error) {
+	state, err := discoverConfigState(root)
+	if err != nil {
+		return config.Config{}, err
+	}
+	return loadConfigState(root, state)
+}
+
+func discoverConfigState(root string) (configState, error) {
+	newActive, err := configStateExists(root, defaultConfigState.defaultWikiDir)
+	if err != nil {
+		return configState{}, err
+	}
+	legacyActive, err := configStateExists(root, legacyConfigState.defaultWikiDir)
+	if err != nil {
+		return configState{}, err
+	}
+	if newActive && legacyActive {
+		return configState{}, fmt.Errorf("both %s and %s contain AgentWiki state; remove one after choosing which state to keep", config.DefaultWikiDir, config.LegacyWikiDir)
+	}
+	if legacyActive {
+		state := legacyConfigState
+		state.active = true
+		return state, nil
+	}
+	state := defaultConfigState
+	state.active = newActive
+	return state, nil
+}
+
+func configStateExists(root, dir string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(dir)))
+	if err == nil {
+		return true, nil
+	}
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+func loadConfigState(root string, state configState) (config.Config, error) {
 	cfg := config.Default()
-	locationPath := filepath.Join(root, filepath.FromSlash(configLocationFile))
+	cfg.WikiDir = state.defaultWikiDir
+	locationPath := filepath.Join(root, filepath.FromSlash(state.locationFile))
 	if content, err := os.ReadFile(locationPath); err == nil {
 		wikiDir := strings.TrimSpace(string(content))
 		if err := validateWikiDir(wikiDir); err != nil {
@@ -541,9 +624,9 @@ func loadConfig(root string) (config.Config, error) {
 	return cfg, nil
 }
 
-func writeConfigLocation(root, wikiDir string) error {
-	locationPath := filepath.Join(root, filepath.FromSlash(configLocationFile))
-	if wikiDir == config.Default().WikiDir {
+func writeConfigLocation(root, wikiDir string, state configState) error {
+	locationPath := filepath.Join(root, filepath.FromSlash(state.locationFile))
+	if wikiDir == state.defaultWikiDir {
 		if err := os.Remove(locationPath); err != nil && !os.IsNotExist(err) {
 			return err
 		}

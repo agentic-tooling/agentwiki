@@ -12,9 +12,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/secrets"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/secrets"
 )
 
 type Options struct {
@@ -102,7 +102,8 @@ func Walk(opts Options) (Result, error) {
 
 func shouldSkipDir(repoPath string, opts Options) bool {
 	return repoPath == ".git" || strings.HasPrefix(repoPath, ".git/") ||
-		repoPath == ".personalwiki" || strings.HasPrefix(repoPath, ".personalwiki/") ||
+		repoPath == config.DefaultWikiDir || strings.HasPrefix(repoPath, config.DefaultWikiDir+"/") ||
+		repoPath == config.LegacyWikiDir || strings.HasPrefix(repoPath, config.LegacyWikiDir+"/") ||
 		opts.Ignored[repoPath] || opts.Ignored[repoPath+"/"] ||
 		matchesAny(repoPath, opts.Config.Exclude)
 }

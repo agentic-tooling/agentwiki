@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/scanner"
-	"github.com/agentic-tooling/personalwiki/internal/update"
-	"github.com/agentic-tooling/personalwiki/internal/verify"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/scanner"
+	"github.com/agentic-tooling/agentwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
 
 func TestApplyUpdateCommitsDeterministicPagesAndBaseline(t *testing.T) {
@@ -165,7 +165,7 @@ func TestApplyUpdateVerificationFailureLeavesFinalArtifactsUnchanged(t *testing.
 	}
 	after := snapshotArtifacts(t, baseDir)
 	if !reflect.DeepEqual(after, before) {
-		t.Fatal("final PersonalWiki artifacts changed after verification failure")
+		t.Fatal("final AgentWiki artifacts changed after verification failure")
 	}
 	if _, err := update.LoadSuccessfulState(baseDir); !os.IsNotExist(err) {
 		t.Fatalf("successful state error = %v, want not created", err)
@@ -325,7 +325,7 @@ func TestApplyUpdateRepeatedInvalidHarnessOutputLeavesFinalArtifactsUnchanged(t 
 	}
 	after := snapshotFinalArtifacts(t, baseDir)
 	if !reflect.DeepEqual(after, before) {
-		t.Fatal("final PersonalWiki artifacts changed after failed harness repair")
+		t.Fatal("final AgentWiki artifacts changed after failed harness repair")
 	}
 	page, err := os.ReadFile(filepath.Join(baseDir, "wiki", ArchitecturePage))
 	if err != nil {
@@ -395,7 +395,7 @@ func TestApplyUpdateRollsBackWhenHarnessAuditCannotBeRecorded(t *testing.T) {
 	}
 	after := snapshotArtifacts(t, baseDir)
 	if !reflect.DeepEqual(after, before) {
-		t.Fatal("final PersonalWiki artifacts changed after audit-write rollback")
+		t.Fatal("final AgentWiki artifacts changed after audit-write rollback")
 	}
 	if _, err := update.LoadSuccessfulState(baseDir); !os.IsNotExist(err) {
 		t.Fatalf("successful state error = %v, want rolled back removal", err)
