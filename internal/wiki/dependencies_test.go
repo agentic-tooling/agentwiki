@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/scanner"
-	"github.com/agentic-tooling/personalwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/scanner"
+	"github.com/agentic-tooling/agentwiki/internal/update"
 )
 
 func TestGenerateNoneWritesDeterministicPageDependencies(t *testing.T) {

@@ -348,7 +348,7 @@ func writeJSONAtomic(file string, value any) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(file), ".personalwiki-state-*")
+	temp, err := os.CreateTemp(filepath.Dir(file), ".agentwiki-state-*")
 	if err != nil {
 		return err
 	}

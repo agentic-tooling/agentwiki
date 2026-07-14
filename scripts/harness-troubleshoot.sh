@@ -7,15 +7,16 @@ Usage:
   scripts/harness-troubleshoot.sh inspect [--repo PATH]
   scripts/harness-troubleshoot.sh live --harness claude|codex|opencode --yes
 
-Inspect mode reads existing .personalwiki/runs audit records only. It does not
+Inspect mode reads existing .agentwiki/runs audit records, or legacy
+.personalwiki/runs records when that is the only active state. It does not
 print prompts, raw stdout/stderr, model Markdown, or make provider calls.
 
 Live mode is an explicit smoke test. It may consume provider usage. It creates a
 temporary Git repository with a tiny non-secret fixture, runs the local
-PersonalWiki binary end to end, reports whether architecture.md used one initial
+AgentWiki binary end to end, reports whether architecture.md used one initial
 invocation or an initial+repair pair, and removes the temporary repository.
 
-Set PERSONALWIKI_BIN to choose the binary. Default: personalwiki.
+Set AGENTWIKI_BIN to choose the binary. Default: agentwiki.
 USAGE
 }
 
@@ -82,7 +83,7 @@ live_mode() {
 	need_cmd git
 	need_cmd go
 	need_cmd mktemp
-	bin=${PERSONALWIKI_BIN:-personalwiki}
+	bin=${AGENTWIKI_BIN:-agentwiki}
 	bin_path=$(command -v "$bin" 2>/dev/null || true)
 	if [ -z "$bin_path" ] && [ -x "$bin" ]; then
 		case "$bin" in
@@ -90,9 +91,9 @@ live_mode() {
 			*) bin_path=$(pwd)/$bin ;;
 		esac
 	fi
-	[ -n "$bin_path" ] || die "PersonalWiki binary not found: $bin (set PERSONALWIKI_BIN)"
+	[ -n "$bin_path" ] || die "AgentWiki binary not found: $bin (set AGENTWIKI_BIN)"
 
-	tmp=$(mktemp -d "${TMPDIR:-/tmp}/personalwiki-harness-smoke.XXXXXX")
+	tmp=$(mktemp -d "${TMPDIR:-/tmp}/agentwiki-harness-smoke.XXXXXX")
 	trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
 	printf '%s\n' "WARNING: live mode may consume provider usage for harness '$harness'." >&2
@@ -100,10 +101,10 @@ live_mode() {
 	failed=
 	git -C "$tmp" init >/dev/null 2>&1 || { status=$?; failed="git init"; }
 	if [ "$status" -eq 0 ]; then
-		git -C "$tmp" config user.email personalwiki-smoke@example.invalid || { status=$?; failed="git config user.email"; }
+		git -C "$tmp" config user.email agentwiki-smoke@example.invalid || { status=$?; failed="git config user.email"; }
 	fi
 	if [ "$status" -eq 0 ]; then
-		git -C "$tmp" config user.name "PersonalWiki Smoke" || { status=$?; failed="git config user.name"; }
+		git -C "$tmp" config user.name "AgentWiki Smoke" || { status=$?; failed="git config user.name"; }
 	fi
 	cat >"$tmp/main.go" <<'EOF'
 package main
@@ -117,13 +118,13 @@ EOF
 		git -C "$tmp" commit -m "fixture" >/dev/null 2>&1 || { status=$?; failed="git commit"; }
 	fi
 	if [ "$status" -eq 0 ]; then
-		(cd "$tmp" && "$bin_path" init --harness "$harness" >/dev/null) || { status=$?; failed="personalwiki init"; }
+		(cd "$tmp" && "$bin_path" init --harness "$harness" >/dev/null) || { status=$?; failed="agentwiki init"; }
 	fi
 	if [ "$status" -eq 0 ]; then
-		(cd "$tmp" && "$bin_path" generate >/dev/null) || { status=$?; failed="personalwiki generate"; }
+		(cd "$tmp" && "$bin_path" generate >/dev/null) || { status=$?; failed="agentwiki generate"; }
 	fi
 	if [ "$status" -eq 0 ]; then
-		(cd "$tmp" && "$bin_path" verify --strict >/dev/null) || { status=$?; failed="personalwiki verify"; }
+		(cd "$tmp" && "$bin_path" verify --strict >/dev/null) || { status=$?; failed="agentwiki verify"; }
 	fi
 
 	inspect_output=

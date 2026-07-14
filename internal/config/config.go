@@ -11,9 +11,13 @@ import (
 	"strings"
 )
 
-const defaultMaxFileBytes = 500000
+const (
+	defaultMaxFileBytes = 500000
+	DefaultWikiDir      = ".agentwiki"
+	LegacyWikiDir       = ".personalwiki"
+)
 
-// Config is the project-level PersonalWiki configuration.
+// Config is the project-level AgentWiki configuration.
 type Config struct {
 	WikiDir      string
 	Harness      string
@@ -31,12 +35,12 @@ type InitOptions struct {
 // Default returns the v0 default configuration.
 func Default() Config {
 	return Config{
-		WikiDir:      ".personalwiki",
+		WikiDir:      DefaultWikiDir,
 		Harness:      "none",
 		NoAgentFiles: false,
 		MaxFileBytes: defaultMaxFileBytes,
 		Include:      []string{"**/*"},
-		Exclude:      []string{".git/**", ".personalwiki/**"},
+		Exclude:      []string{".git/**", DefaultWikiDir + "/**", LegacyWikiDir + "/**"},
 	}
 }
 

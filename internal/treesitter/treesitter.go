@@ -16,7 +16,7 @@ import (
 	tree_sitter_go "github.com/tree-sitter/tree-sitter-go/bindings/go"
 	tree_sitter_typescript "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
 
-	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
 type Options struct {

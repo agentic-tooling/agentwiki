@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
 // TestWalkCountsLines verifies FileRecord.Lines is computed in the same
@@ -61,6 +61,26 @@ func TestWalkCountsLines(t *testing.T) {
 	env := byPath[".env"]
 	if env.Lines != 0 || env.Hash != "" || !env.SecretLike || env.Kind != index.FileKindSecretLike {
 		t.Fatalf(".env record = %#v, want Lines=0, empty hash, secret_like", env)
+	}
+}
+
+func TestWalkExcludesNewAndLegacyStateRoots(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"main.go", ".agentwiki/index/files.jsonl", ".personalwiki/index/files.jsonl"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte("content\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := Walk(Options{Root: root, Config: config.Default()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 1 || result.Files[0].Path != "main.go" {
+		t.Fatalf("indexed files = %#v, want only main.go", result.Files)
 	}
 }
 

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
 func TestParseFilesExtractsGoSymbolsImportsAndRoutes(t *testing.T) {

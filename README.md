@@ -1,4 +1,4 @@
-# PersonalWiki
+# AgentWiki
 
 A local-first Go CLI that builds a deterministic, inspectable index of a
 repository (filesystem + git + tree-sitter), optionally generates an
@@ -11,10 +11,10 @@ wiki still resolves to real source.
 From the root of a Git repository:
 
 ```sh
-personalwiki init --harness opencode
-personalwiki generate
-personalwiki agents install --target codex
-personalwiki verify --strict
+agentwiki init --harness opencode
+agentwiki generate
+agentwiki agents install --target codex
+agentwiki verify --strict
 ```
 
 `init` saves OpenCode as the generation harness. `generate` scans the repository
@@ -31,13 +31,14 @@ Harness troubleshooting:
 
 ```
 scripts/harness-troubleshoot.sh inspect --repo /path/to/repo
-PERSONALWIKI_BIN=./personalwiki scripts/harness-troubleshoot.sh live --harness codex --yes
+AGENTWIKI_BIN=./agentwiki scripts/harness-troubleshoot.sh live --harness codex --yes
 ```
 
-Inspect mode summarizes existing `.personalwiki/runs` audit records without
-printing prompts, raw stdout/stderr, or model Markdown. Live mode is explicitly
-opted in with `--yes`, may consume provider usage, and runs a temporary
-end-to-end smoke test for `claude`, `codex`, or `opencode`.
+Inspect mode summarizes existing `.agentwiki/runs` audit records, or legacy
+`.personalwiki/runs` records when that is the only active state, without printing
+prompts, raw stdout/stderr, or model Markdown. Live mode is explicitly opted in
+with `--yes`, may consume provider usage, and runs a temporary end-to-end smoke
+test for `claude`, `codex`, or `opencode`.
 
 ## Building
 
@@ -53,7 +54,7 @@ mingw-w64 cross-compiler) rather than a pure-Go `GOOS`/`GOARCH` switch.
 
 ## Documentation
 
-See [Using PersonalWiki](docs/usage.md) for installation, first-run workflows,
+See [Using AgentWiki](docs/usage.md) for installation, first-run workflows,
 agent harnesses, surgical updates, citation verification, configuration, and
 current limitations.
 

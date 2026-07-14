@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/fswalk"
-	gitevidence "github.com/agentic-tooling/personalwiki/internal/git"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	sourceindex "github.com/agentic-tooling/personalwiki/internal/treesitter"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/fswalk"
+	gitevidence "github.com/agentic-tooling/agentwiki/internal/git"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	sourceindex "github.com/agentic-tooling/agentwiki/internal/treesitter"
 )
 
 // readmeSummaryCap bounds the "what is this repo" blurb captured from the root
@@ -204,7 +204,7 @@ func candidatePaths(root, wikiDir string) ([]string, error) {
 			return nil
 		}
 		if entry.IsDir() {
-			if repoPath == ".git" || repoPath == ".personalwiki" || repoPath == wikiDir {
+			if repoPath == ".git" || repoPath == config.DefaultWikiDir || repoPath == config.LegacyWikiDir || repoPath == wikiDir {
 				return filepath.SkipDir
 			}
 			paths = append(paths, repoPath+"/")

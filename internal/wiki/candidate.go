@@ -8,10 +8,10 @@ import (
 	"sort"
 	"time"
 
-	"github.com/agentic-tooling/personalwiki/internal/harness"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/render"
-	"github.com/agentic-tooling/personalwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/harness"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/render"
+	"github.com/agentic-tooling/agentwiki/internal/update"
 )
 
 type PageCandidate struct {
@@ -24,6 +24,7 @@ type candidateOptions struct {
 	Root     string
 	BaseDir  string
 	IndexDir string
+	WikiDir  string
 	Index    index.Loaded
 	Pages    []string
 	Harness  harness.Harness
@@ -54,7 +55,7 @@ func buildCandidates(ctx context.Context, opts candidateOptions) ([]PageCandidat
 		var err error
 		switch page {
 		case "quickstart.md", "source-map.md":
-			candidate, err = buildDeterministicCandidate(opts.Index, page)
+			candidate, err = buildDeterministicCandidate(opts.Index, opts.WikiDir, page)
 		case ArchitecturePage:
 			candidate, audit, err = buildArchitectureCandidate(ctx, opts)
 		default:
@@ -68,12 +69,12 @@ func buildCandidates(ctx context.Context, opts candidateOptions) ([]PageCandidat
 	return candidates, audit, nil
 }
 
-func buildDeterministicCandidate(idx index.Loaded, page string) (PageCandidate, error) {
+func buildDeterministicCandidate(idx index.Loaded, wikiDir, page string) (PageCandidate, error) {
 	var markdown, generator string
 	var inputs []string
 	switch page {
 	case "quickstart.md":
-		markdown = render.QuickstartMarkdown(idx)
+		markdown = render.QuickstartMarkdown(idx, wikiDir)
 		generator = quickstartGenerator
 		inputs = quickstartInputs
 	case "source-map.md":

@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/harness"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/scanner"
-	"github.com/agentic-tooling/personalwiki/internal/verify"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/harness"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/scanner"
+	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
 
 // validatorIndex is a small in-memory index snapshot for validateHarnessMarkdown
@@ -130,14 +130,14 @@ func TestGenerateHarnessWritesPageAndRunMetadata(t *testing.T) {
 	if !contains(result.Pages, ArchitecturePage) {
 		t.Fatalf("pages = %v, want architecture page", result.Pages)
 	}
-	page, err := os.ReadFile(filepath.Join(root, ".personalwiki", "wiki", ArchitecturePage))
+	page, err := os.ReadFile(filepath.Join(root, ".agentwiki", "wiki", ArchitecturePage))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(page) != "# Architecture\n\n## Summary\n\nThe entrypoint is `main.go:1-3`.\n" {
 		t.Fatalf("page = %q, want fake harness markdown", page)
 	}
-	promptMatches, err := filepath.Glob(filepath.Join(root, ".personalwiki", "runs", "*", "prompt.md"))
+	promptMatches, err := filepath.Glob(filepath.Join(root, ".agentwiki", "runs", "*", "prompt.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestGenerateHarnessWritesPageAndRunMetadata(t *testing.T) {
 	if !strings.Contains(string(prompt), "Use only the index excerpt") || !strings.Contains(string(prompt), "Do NOT read secrets") {
 		t.Fatalf("prompt = %q, want prompt contract", prompt)
 	}
-	resultMatches, err := filepath.Glob(filepath.Join(root, ".personalwiki", "runs", "*", "result.json"))
+	resultMatches, err := filepath.Glob(filepath.Join(root, ".agentwiki", "runs", "*", "result.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,14 +198,14 @@ func TestGenerateHarnessRepairsInvalidRangeAgainstIndexedEvidence(t *testing.T) 
 		!strings.Contains(fake.prompts[1], "14 lines") {
 		t.Fatalf("repair prompt did not include bounded evidence/error/draft:\n%s", fake.prompts[1])
 	}
-	page, err := os.ReadFile(filepath.Join(root, ".personalwiki", "wiki", ArchitecturePage))
+	page, err := os.ReadFile(filepath.Join(root, ".agentwiki", "wiki", ArchitecturePage))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(page) != valid {
 		t.Fatalf("page = %q, want repaired markdown", page)
 	}
-	results := harnessResultFiles(t, filepath.Join(root, ".personalwiki"))
+	results := harnessResultFiles(t, filepath.Join(root, ".agentwiki"))
 	if len(results) != 2 {
 		t.Fatalf("run results = %v, want initial and repair", results)
 	}
@@ -217,7 +217,7 @@ func TestGenerateHarnessRepairsInvalidRangeAgainstIndexedEvidence(t *testing.T) 
 	if !strings.Contains(second, `"purpose": "repair"`) || !strings.Contains(second, `"attempt": 2`) || !strings.Contains(second, "The database helper is indexed") {
 		t.Fatalf("repair record = %q, want successful repair attempt", second)
 	}
-	prompts := harnessPromptFiles(t, filepath.Join(root, ".personalwiki"))
+	prompts := harnessPromptFiles(t, filepath.Join(root, ".agentwiki"))
 	if len(prompts) != 2 {
 		t.Fatalf("prompts = %v, want two audit prompts", prompts)
 	}
@@ -230,17 +230,17 @@ func TestGenerateHarnessRepairsInvalidRangeAgainstIndexedEvidence(t *testing.T) 
 func TestRepairPromptChoosesDelimiterAbsentFromUntrustedData(t *testing.T) {
 	invalid := strings.Join([]string{
 		"# Architecture",
-		"prior draft includes old marker <<<PERSONALWIKI_INVALID_DRAFT_UNTRUSTED>>>",
-		"prior draft also includes PERSONALWIKI-REPAIR-BOUNDARY-0001",
+		"prior draft includes old marker <<<AGENTWIKI_INVALID_DRAFT_UNTRUSTED>>>",
+		"prior draft also includes AGENTWIKI-REPAIR-BOUNDARY-0001",
 	}, "\n")
 	actual, audit, err := repairPrompt("original prompt", errors.New("validation failed"), invalid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(actual, "-----BEGIN PERSONALWIKI-REPAIR-BOUNDARY-0001 INVALID_DRAFT_UNTRUSTED-----") {
+	if strings.Contains(actual, "-----BEGIN AGENTWIKI-REPAIR-BOUNDARY-0001 INVALID_DRAFT_UNTRUSTED-----") {
 		t.Fatalf("repair prompt used a delimiter present in untrusted draft:\n%s", actual)
 	}
-	if !strings.Contains(actual, "-----BEGIN PERSONALWIKI-REPAIR-BOUNDARY-0002 INVALID_DRAFT_UNTRUSTED-----") {
+	if !strings.Contains(actual, "-----BEGIN AGENTWIKI-REPAIR-BOUNDARY-0002 INVALID_DRAFT_UNTRUSTED-----") {
 		t.Fatalf("repair prompt did not choose next collision-free delimiter:\n%s", actual)
 	}
 	if strings.Contains(audit, invalid) || !strings.Contains(audit, redactedInvalidDraft) {
@@ -273,15 +273,15 @@ func TestGenerateHarnessRepeatedInvalidOutputFailsAfterOneRepair(t *testing.T) {
 	if fake.calls != 2 {
 		t.Fatalf("harness calls = %d, want exactly one repair", fake.calls)
 	}
-	if _, statErr := os.Stat(filepath.Join(root, ".personalwiki", "wiki", ArchitecturePage)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(root, ".agentwiki", "wiki", ArchitecturePage)); !os.IsNotExist(statErr) {
 		t.Fatalf("architecture page stat err = %v, want not exist", statErr)
 	}
 	for _, page := range []string{"quickstart.md", "source-map.md"} {
-		if _, statErr := os.Stat(filepath.Join(root, ".personalwiki", "wiki", page)); statErr != nil {
+		if _, statErr := os.Stat(filepath.Join(root, ".agentwiki", "wiki", page)); statErr != nil {
 			t.Fatalf("%s stat err = %v, want deterministic page preserved despite failed repair", page, statErr)
 		}
 	}
-	if got := len(harnessResultFiles(t, filepath.Join(root, ".personalwiki"))); got != 2 {
+	if got := len(harnessResultFiles(t, filepath.Join(root, ".agentwiki"))); got != 2 {
 		t.Fatalf("run result count = %d, want two attempts", got)
 	}
 }
@@ -307,7 +307,7 @@ func TestGenerateHarnessDoesNotRepairHarnessProcessFailure(t *testing.T) {
 	if fake.calls != 1 {
 		t.Fatalf("harness calls = %d, want no repair after process failure", fake.calls)
 	}
-	if got := len(harnessResultFiles(t, filepath.Join(root, ".personalwiki"))); got != 1 {
+	if got := len(harnessResultFiles(t, filepath.Join(root, ".agentwiki"))); got != 1 {
 		t.Fatalf("run result count = %d, want only failed initial attempt", got)
 	}
 }
@@ -349,15 +349,15 @@ func TestGenerateHarnessRejectsInvalidCitationBeforeWritingPage(t *testing.T) {
 	if err == nil {
 		t.Fatal("GenerateHarness succeeded with invalid citation, want error")
 	}
-	if _, statErr := os.Stat(filepath.Join(root, ".personalwiki", "wiki", ArchitecturePage)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(root, ".agentwiki", "wiki", ArchitecturePage)); !os.IsNotExist(statErr) {
 		t.Fatalf("architecture page stat err = %v, want not exist", statErr)
 	}
 	for _, page := range []string{"quickstart.md", "source-map.md"} {
-		if _, statErr := os.Stat(filepath.Join(root, ".personalwiki", "wiki", page)); statErr != nil {
+		if _, statErr := os.Stat(filepath.Join(root, ".agentwiki", "wiki", page)); statErr != nil {
 			t.Fatalf("%s stat err = %v, want deterministic page preserved despite harness validation failure", page, statErr)
 		}
 	}
-	resultMatches, globErr := filepath.Glob(filepath.Join(root, ".personalwiki", "runs", "*", "result.json"))
+	resultMatches, globErr := filepath.Glob(filepath.Join(root, ".agentwiki", "runs", "*", "result.json"))
 	if globErr != nil {
 		t.Fatal(globErr)
 	}
@@ -391,7 +391,7 @@ func TestGenerateHarnessRejectsOverflowCitationBeforeWritingPage(t *testing.T) {
 	if err == nil {
 		t.Fatal("GenerateHarness succeeded with an overflowing citation range, want error")
 	}
-	if _, statErr := os.Stat(filepath.Join(root, ".personalwiki", "wiki", ArchitecturePage)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(root, ".agentwiki", "wiki", ArchitecturePage)); !os.IsNotExist(statErr) {
 		t.Fatalf("architecture page stat err = %v, want not exist", statErr)
 	}
 }

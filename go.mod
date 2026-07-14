@@ -1,4 +1,4 @@
-module github.com/agentic-tooling/personalwiki
+module github.com/agentic-tooling/agentwiki
 
 go 1.25.0
 

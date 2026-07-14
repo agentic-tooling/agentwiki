@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
 func TestSourceMapMarkdownGolden(t *testing.T) {
@@ -60,7 +60,7 @@ Indexed 3 files, 2 symbols, 1 imports, 1 routes, and 1 config files.
 }
 
 func TestQuickstartMarkdownGolden(t *testing.T) {
-	got := QuickstartMarkdown(goldenIndex())
+	got := QuickstartMarkdown(goldenIndex(), ".agentwiki")
 	want := `# Quickstart
 
 Index hash: ` + "`abc123`" + `
@@ -96,9 +96,9 @@ No README summary was found.
 
 ## Generated Artifacts
 
-- ` + "`.personalwiki/index/*.jsonl`" + ` - deterministic machine-readable index files
-- ` + "`.personalwiki/wiki/source-map.md`" + ` - grouped source overview generated from the index
-- ` + "`.personalwiki/wiki/quickstart.md`" + ` - this no-harness quickstart generated from the index
+- ` + "`.agentwiki/index/*.jsonl`" + ` - deterministic machine-readable index files
+- ` + "`.agentwiki/wiki/source-map.md`" + ` - grouped source overview generated from the index
+- ` + "`.agentwiki/wiki/quickstart.md`" + ` - this no-harness quickstart generated from the index
 `
 	if got != want {
 		t.Fatalf("QuickstartMarkdown() mismatch\nwant:\n%s\ngot:\n%s", want, got)
@@ -233,7 +233,7 @@ func TestQuickstart_ReadmeSummaryAndTestCount(t *testing.T) {
 			{Path: "internal/a/a_test.go", Kind: index.FileKindTest, Language: "go"},
 		},
 	}
-	got := QuickstartMarkdown(idx)
+	got := QuickstartMarkdown(idx, ".agentwiki")
 	if !strings.Contains(got, "A local-first Go CLI that indexes a repo.") {
 		t.Fatalf("quickstart missing README blurb:\n%s", got)
 	}

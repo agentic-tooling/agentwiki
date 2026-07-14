@@ -17,12 +17,12 @@ func TestHarnessTroubleshootInspectModeRedactsAuditData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(scriptContent), "mktemp -d") || strings.Contains(string(scriptContent), "personalwiki-harness-smoke.$$") {
+	if !strings.Contains(string(scriptContent), "mktemp -d") || strings.Contains(string(scriptContent), "agentwiki-harness-smoke.$$") {
 		t.Fatalf("script must use mktemp -d without predictable PID temp paths:\n%s", scriptContent)
 	}
 
 	repo := t.TempDir()
-	runDir := filepath.Join(repo, ".personalwiki", "runs", "20260714T120000.000000000Z-architecture-md-repair-attempt-02")
+	runDir := filepath.Join(repo, ".agentwiki", "runs", "20260714T120000.000000000Z-architecture-md-repair-attempt-02")
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestHarnessTroubleshootInspectModeRedactsAuditData(t *testing.T) {
   "page": "architecture.md",
   "purpose": "repair",
   "attempt": 2,
-  "index_dir": ".personalwiki/index",
+  "index_dir": ".agentwiki/index",
   "exit_code": 0,
   "stdout": "[redacted: raw harness output is not persisted]",
   "stderr": "[redacted: raw harness output is not persisted]",
@@ -83,17 +83,17 @@ func TestHarnessTroubleshootInspectModeRedactsAuditData(t *testing.T) {
 func TestHarnessTroubleshootLiveReportsAuditsOnFailureAndReturnsOriginalStatus(t *testing.T) {
 	script := "./harness-troubleshoot.sh"
 	tempRecord := filepath.Join(t.TempDir(), "live-temp-path.txt")
-	fake := filepath.Join(t.TempDir(), "personalwiki-fake")
+	fake := filepath.Join(t.TempDir(), "agentwiki-fake")
 	fakeScript := `#!/bin/sh
 case "$1" in
   init)
-    mkdir -p .personalwiki/runs
+    mkdir -p .agentwiki/runs
     exit 0
     ;;
   generate)
     pwd > "$PW_FAKE_LIVE_TMP_RECORD"
-    mkdir -p .personalwiki/runs/20260714T120000.000000000Z-architecture-md-initial-attempt-01
-    cat > .personalwiki/runs/20260714T120000.000000000Z-architecture-md-initial-attempt-01/result.json <<'JSON'
+    mkdir -p .agentwiki/runs/20260714T120000.000000000Z-architecture-md-initial-attempt-01
+    cat > .agentwiki/runs/20260714T120000.000000000Z-architecture-md-initial-attempt-01/result.json <<'JSON'
 {"harness":"opencode","page":"architecture.md","purpose":"initial","attempt":1,"exit_code":7,"stdout":"SECRET_STDOUT","stderr":"SECRET_STDERR","raw":"SECRET_RAW","markdown":"SECRET_MARKDOWN","error":"provider failed","started_at":"2026-07-14T12:00:00Z"}
 JSON
     exit 7
@@ -109,7 +109,7 @@ exit 2
 	}
 
 	cmd := exec.Command("sh", script, "live", "--harness", "opencode", "--yes")
-	cmd.Env = append(os.Environ(), "PERSONALWIKI_BIN="+fake, "PW_FAKE_LIVE_TMP_RECORD="+tempRecord)
+	cmd.Env = append(os.Environ(), "AGENTWIKI_BIN="+fake, "PW_FAKE_LIVE_TMP_RECORD="+tempRecord)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("live succeeded, want fake generate failure\n%s", out)
@@ -123,7 +123,7 @@ exit 2
 	}
 	output := string(out)
 	for _, want := range []string{
-		"live smoke failed during personalwiki generate with status 7",
+		"live smoke failed during agentwiki generate with status 7",
 		`harness="opencode"`,
 		`purpose="initial"`,
 		"attempt=1",

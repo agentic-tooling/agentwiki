@@ -8,7 +8,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/agentic-tooling/personalwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/update"
 )
 
 var stagedIndexFiles = []string{
@@ -180,7 +180,7 @@ func writeFileAtomic(file string, content []byte, defaultMode os.FileMode) error
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(file), ".personalwiki-update-*")
+	temp, err := os.CreateTemp(filepath.Dir(file), ".agentwiki-update-*")
 	if err != nil {
 		return err
 	}

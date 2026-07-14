@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
 func TestRunWritesDeterministicIndexAndSkipsSecrets(t *testing.T) {
@@ -45,8 +45,8 @@ func TestRunWritesDeterministicIndexAndSkipsSecrets(t *testing.T) {
 	if secretOpened {
 		t.Fatal("scanner opened a secret-like file")
 	}
-	firstFiles := readFile(t, root, ".personalwiki/index/files.jsonl")
-	firstErrors := readFile(t, root, ".personalwiki/index/errors.jsonl")
+	firstFiles := readFile(t, root, ".agentwiki/index/files.jsonl")
+	firstErrors := readFile(t, root, ".agentwiki/index/errors.jsonl")
 	firstHash := first.State.IndexHash
 
 	second, err := Run(context.Background(), Options{Root: root, Config: cfg, OpenFile: openFile})
@@ -59,10 +59,10 @@ func TestRunWritesDeterministicIndexAndSkipsSecrets(t *testing.T) {
 	if second.State.IndexHash != firstHash {
 		t.Fatalf("second index hash = %q, want %q", second.State.IndexHash, firstHash)
 	}
-	if got := readFile(t, root, ".personalwiki/index/files.jsonl"); got != firstFiles {
+	if got := readFile(t, root, ".agentwiki/index/files.jsonl"); got != firstFiles {
 		t.Fatalf("files.jsonl changed between scans\nfirst:\n%s\nsecond:\n%s", firstFiles, got)
 	}
-	if got := readFile(t, root, ".personalwiki/index/errors.jsonl"); got != firstErrors {
+	if got := readFile(t, root, ".agentwiki/index/errors.jsonl"); got != firstErrors {
 		t.Fatalf("errors.jsonl changed between scans\nfirst:\n%s\nsecond:\n%s", firstErrors, got)
 	}
 
@@ -121,12 +121,12 @@ func TestCollectDoesNotWriteAndExcludesConfiguredWikiDirectory(t *testing.T) {
 	if len(snapshot.Files) != 1 || snapshot.Files[0].Path != "main.go" {
 		t.Fatalf("collected files = %#v, want only main.go", snapshot.Files)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".personalwiki")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".agentwiki")); !os.IsNotExist(err) {
 		t.Fatalf("default artifact directory stat error = %v, want no writes", err)
 	}
 }
 
-// TestRunProducesByteIdenticalIndexTree asserts the whole .personalwiki/index
+// TestRunProducesByteIdenticalIndexTree asserts the whole .agentwiki/index
 // tree (every *.json and *.jsonl) is byte-for-byte identical across two scans
 // of the same repo state. This is the determinism contract, and it covers
 // git.json (which is excluded from index_hash) — so it fails if git evidence
@@ -244,10 +244,10 @@ router.get("/fallback", () => {});
 		t.Fatal(err)
 	}
 
-	symbols := readJSONL[index.SymbolRecord](t, root, ".personalwiki/index/symbols.jsonl")
-	imports := readJSONL[index.ImportRecord](t, root, ".personalwiki/index/imports.jsonl")
-	routes := readJSONL[index.RouteRecord](t, root, ".personalwiki/index/routes.jsonl")
-	errors := readJSONL[index.IndexError](t, root, ".personalwiki/index/errors.jsonl")
+	symbols := readJSONL[index.SymbolRecord](t, root, ".agentwiki/index/symbols.jsonl")
+	imports := readJSONL[index.ImportRecord](t, root, ".agentwiki/index/imports.jsonl")
+	routes := readJSONL[index.RouteRecord](t, root, ".agentwiki/index/routes.jsonl")
+	errors := readJSONL[index.IndexError](t, root, ".agentwiki/index/errors.jsonl")
 
 	assertSymbol(t, symbols, "service.go", "NewServer", "func", "")
 	assertSymbol(t, symbols, "routes.ts", "Users", "class", "")
@@ -288,11 +288,11 @@ func TestRunCapturesReadmeSummary(t *testing.T) {
 	}
 
 	// Determinism: repo.json is byte-identical on a second scan of the same state.
-	first := readFile(t, root, ".personalwiki/index/repo.json")
+	first := readFile(t, root, ".agentwiki/index/repo.json")
 	if _, err := Run(context.Background(), Options{Root: root, Config: config.Default()}); err != nil {
 		t.Fatal(err)
 	}
-	if second := readFile(t, root, ".personalwiki/index/repo.json"); second != first {
+	if second := readFile(t, root, ".agentwiki/index/repo.json"); second != first {
 		t.Fatalf("repo.json changed between scans\nfirst:\n%s\nsecond:\n%s", first, second)
 	}
 }
@@ -328,17 +328,17 @@ func TestReadmeSummaryHelpers(t *testing.T) {
 func readRepoInfo(t *testing.T, root string) index.RepoInfo {
 	t.Helper()
 	var repo index.RepoInfo
-	if err := json.Unmarshal([]byte(readFile(t, root, ".personalwiki/index/repo.json")), &repo); err != nil {
+	if err := json.Unmarshal([]byte(readFile(t, root, ".agentwiki/index/repo.json")), &repo); err != nil {
 		t.Fatal(err)
 	}
 	return repo
 }
 
 // readIndexTree returns a map of index-relative path -> file contents for every
-// *.json and *.jsonl file under .personalwiki/index.
+// *.json and *.jsonl file under .agentwiki/index.
 func readIndexTree(t *testing.T, root string) map[string]string {
 	t.Helper()
-	indexDir := filepath.Join(root, ".personalwiki", "index")
+	indexDir := filepath.Join(root, ".agentwiki", "index")
 	tree := map[string]string{}
 	err := filepath.WalkDir(indexDir, func(absPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -397,7 +397,7 @@ func readJSONL[T any](t *testing.T, root, name string) []T {
 
 func readFileRecords(t *testing.T, root string) []index.FileRecord {
 	t.Helper()
-	return readJSONL[index.FileRecord](t, root, ".personalwiki/index/files.jsonl")
+	return readJSONL[index.FileRecord](t, root, ".agentwiki/index/files.jsonl")
 }
 
 func writeFile(t *testing.T, root, name, content string) {

@@ -4,10 +4,10 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/agentic-tooling/personalwiki/internal/config"
-	"github.com/agentic-tooling/personalwiki/internal/index"
-	"github.com/agentic-tooling/personalwiki/internal/render"
-	"github.com/agentic-tooling/personalwiki/internal/update"
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/render"
+	"github.com/agentic-tooling/agentwiki/internal/update"
 )
 
 type GenerateOptions struct {
@@ -31,7 +31,7 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 	}
 
 	pages := map[string]string{
-		"quickstart.md": render.QuickstartMarkdown(idx),
+		"quickstart.md": render.QuickstartMarkdown(idx, opts.Config.WikiDir),
 		"source-map.md": render.SourceMapMarkdown(idx),
 	}
 	names := []string{"quickstart.md", "source-map.md"}

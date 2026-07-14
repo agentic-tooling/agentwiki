@@ -10,6 +10,11 @@ import (
 	"strings"
 )
 
+const (
+	defaultWikiDir = ".agentwiki"
+	legacyWikiDir  = ".personalwiki"
+)
+
 type Evidence struct {
 	Head    string   `json:"head,omitempty"`
 	Branch  string   `json:"branch,omitempty"`
@@ -21,7 +26,7 @@ type Evidence struct {
 func Collect(ctx context.Context, root, wikiDir string) (Evidence, error) {
 	var evidence Evidence
 	var firstErr error
-	wikiDir = strings.TrimSuffix(path.Clean(filepath.ToSlash(wikiDir)), "/")
+	excludedDirs := excludedStateDirs(wikiDir)
 	if head, err := runGit(ctx, root, "rev-parse", "HEAD"); err == nil {
 		evidence.Head = strings.TrimSpace(head)
 	} else {
@@ -44,7 +49,7 @@ func Collect(ctx context.Context, root, wikiDir string) (Evidence, error) {
 				continue
 			}
 			changed := filepath.ToSlash(strings.TrimSpace(line[3:]))
-			if isExcludedChange(changed, wikiDir) {
+			if isExcludedChange(changed, excludedDirs) {
 				continue
 			}
 			evidence.Dirty = true
@@ -58,17 +63,42 @@ func Collect(ctx context.Context, root, wikiDir string) (Evidence, error) {
 }
 
 // isExcludedChange reports whether a git status path should be dropped from
-// git evidence: the tool's own wiki/artifacts dir (with or without a trailing
-// slash, or anything beneath it) and anything under .git/.
-func isExcludedChange(changed, wikiDir string) bool {
+// git evidence: AgentWiki state roots (with or without a trailing slash, or
+// anything beneath them) and anything under .git/.
+func isExcludedChange(changed string, excludedDirs map[string]struct{}) bool {
 	changed = strings.TrimSuffix(changed, "/")
 	if strings.HasPrefix(changed, ".git/") {
 		return true
 	}
-	if wikiDir == "" {
-		return false
+	for dir := range excludedDirs {
+		if changed == dir || strings.HasPrefix(changed, dir+"/") {
+			return true
+		}
 	}
-	return changed == wikiDir || strings.HasPrefix(changed, wikiDir+"/")
+	return false
+}
+
+func excludedStateDirs(wikiDir string) map[string]struct{} {
+	dirs := map[string]struct{}{
+		defaultWikiDir: {},
+		legacyWikiDir:  {},
+	}
+	if cleaned := cleanRepoDir(wikiDir); cleaned != "" {
+		dirs[cleaned] = struct{}{}
+	}
+	return dirs
+}
+
+func cleanRepoDir(dir string) string {
+	dir = strings.TrimSpace(filepath.ToSlash(dir))
+	if dir == "" {
+		return ""
+	}
+	dir = strings.TrimSuffix(path.Clean(dir), "/")
+	if dir == "." {
+		return ""
+	}
+	return dir
 }
 
 func Ignored(ctx context.Context, root string, paths []string) (map[string]bool, error) {

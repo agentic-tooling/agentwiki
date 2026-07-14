@@ -1,6 +1,6 @@
-# Using PersonalWiki
+# Using AgentWiki
 
-PersonalWiki builds a local, inspectable repository index and an evidence-backed
+AgentWiki builds a local, inspectable repository index and an evidence-backed
 Markdown wiki. It can generate the basic wiki deterministically or ask an
 already-installed coding-agent CLI to generate an architecture page. It does not
 use a direct model API key.
@@ -13,14 +13,14 @@ use a direct model API key.
 - Optionally, an installed and authenticated `claude`, `codex`, or `opencode`
   CLI
 
-PersonalWiki must be run from inside a Git repository.
+AgentWiki must be run from inside a Git repository.
 
 ## Install from source
 
 Clone this repository, then install the command into your Go binary directory:
 
 ```sh
-CGO_ENABLED=1 go install ./cmd/personalwiki
+CGO_ENABLED=1 go install ./cmd/agentwiki
 ```
 
 Make sure that directory is on `PATH`. The default location is usually
@@ -28,7 +28,7 @@ Make sure that directory is on `PATH`. The default location is usually
 
 ```sh
 export PATH="$HOME/go/bin:$PATH"
-personalwiki --help
+agentwiki --help
 ```
 
 Cross-compilation requires a matching cross C toolchain. A pure `GOOS`/`GOARCH`
@@ -41,10 +41,10 @@ artifacts are easy to inspect and remove:
 
 ```sh
 cd /path/to/project
-personalwiki init --harness opencode
-personalwiki generate
-personalwiki agents install --target codex
-personalwiki verify --strict
+agentwiki init --harness opencode
+agentwiki generate
+agentwiki agents install --target codex
+agentwiki verify --strict
 ```
 
 This is the shortest complete workflow:
@@ -67,27 +67,27 @@ The separate command is useful when you only want to inspect or refresh the
 machine-readable index:
 
 ```sh
-personalwiki scan
-personalwiki scan --json
+agentwiki scan
+agentwiki scan --json
 ```
 
 ### Generate without an agent CLI
 
-Use the deterministic workflow when you do not want PersonalWiki to invoke an
+Use the deterministic workflow when you do not want AgentWiki to invoke an
 agent CLI:
 
 ```sh
 cd /path/to/project
-personalwiki init --harness none
-personalwiki generate
-personalwiki agents install --target codex
-personalwiki verify --strict
+agentwiki init --harness none
+agentwiki generate
+agentwiki agents install --target codex
+agentwiki verify --strict
 ```
 
 The deterministic generator writes:
 
-- `.personalwiki/wiki/quickstart.md`
-- `.personalwiki/wiki/source-map.md`
+- `.agentwiki/wiki/quickstart.md`
+- `.agentwiki/wiki/source-map.md`
 
 These pages are derived only from the persisted index. No agent CLI or network
 access is required.
@@ -98,31 +98,31 @@ Set the default harness during initialization when you want an agent-generated
 architecture page:
 
 ```sh
-personalwiki init --harness codex
-personalwiki generate
+agentwiki init --harness codex
+agentwiki generate
 ```
 
 `init --harness codex` persists `codex` as the default in
-`.personalwiki/config.yaml`. Later `generate` and `update` commands read that
+`.agentwiki/config.yaml`. Later `generate` and `update` commands read that
 configuration, so you do not need to repeat `--harness codex` on each run.
 
 The supported harness names are `claude`, `codex`, and `opencode`:
 
 ```sh
-personalwiki generate --harness claude
-personalwiki generate --harness codex
-personalwiki generate --harness opencode
+agentwiki generate --harness claude
+agentwiki generate --harness codex
+agentwiki generate --harness opencode
 ```
 
-The selected CLI must already be installed and authenticated. PersonalWiki
+The selected CLI must already be installed and authenticated. AgentWiki
 passes it a constrained prompt built from the index, validates the returned
 Markdown against that index, and writes the page itself. A successful harness
-run adds `.personalwiki/wiki/architecture.md` and records audit information
-under `.personalwiki/runs/`.
+run adds `.agentwiki/wiki/architecture.md` and records audit information
+under `.agentwiki/runs/`.
 
 The command-line `generate --harness NAME` flag overrides the configured harness
-for that generation only; it does not change `.personalwiki/config.yaml`.
-`personalwiki update` always uses the persisted `harness` value when an affected
+for that generation only; it does not change `.agentwiki/config.yaml`.
+`agentwiki update` always uses the persisted `harness` value when an affected
 `architecture.md` must be regenerated. Change that configuration value when you
 want future generations and updates to use a different default. An update that
 affects `architecture.md` fails closed when the configured harness is `none` or
@@ -130,7 +130,7 @@ unavailable.
 
 ## Control the harness model
 
-PersonalWiki currently selects the harness but does not have its own `--model`
+AgentWiki currently selects the harness but does not have its own `--model`
 flag or model field. It cannot grant access to a model that the selected CLI,
 account, workspace, or provider does not already expose.
 
@@ -143,8 +143,8 @@ override. Select Sonnet or Opus for one generation with Claude Code's
 `ANTHROPIC_MODEL` environment variable:
 
 ```sh
-ANTHROPIC_MODEL=sonnet personalwiki generate --harness claude
-ANTHROPIC_MODEL=opus personalwiki generate --harness claude
+ANTHROPIC_MODEL=sonnet agentwiki generate --harness claude
+ANTHROPIC_MODEL=opus agentwiki generate --harness claude
 ```
 
 Claude Code also supports full model IDs. Its aliases resolve to the latest
@@ -171,7 +171,7 @@ Then set the exact `provider/model` value in the target repository's
 }
 ```
 
-PersonalWiki's runtime OpenCode configuration enforces denied permissions and
+AgentWiki's runtime OpenCode configuration enforces denied permissions and
 disabled sharing but does not override the configured model. See OpenCode's
 [model selection documentation](https://opencode.ai/docs/models/) for provider
 IDs, model IDs, and variants.
@@ -184,28 +184,28 @@ Codex supports model selection directly, including:
 codex exec -m gpt-5.6-terra "Summarize this repository"
 ```
 
-However, PersonalWiki's current Codex adapter uses `--ignore-user-config` to
+However, AgentWiki's current Codex adapter uses `--ignore-user-config` to
 keep generation isolated and does not pass `--model`. As a result, changing
-`~/.codex/config.toml` does not select the model for a PersonalWiki generation,
-and there is currently no supported PersonalWiki command that guarantees
+`~/.codex/config.toml` does not select the model for an AgentWiki generation,
+and there is currently no supported AgentWiki command that guarantees
 `gpt-5.6-terra` or another Codex model.
 
 According to OpenAI's current model guidance, `gpt-5.6-sol` is the flagship
 quality model, `gpt-5.6-terra` is the balanced everyday model, and
 `gpt-5.6-luna` is intended for efficient high-volume work. Terra is a reasonable
-evaluation default for wiki generation once PersonalWiki has explicit model
+evaluation default for wiki generation once AgentWiki has explicit model
 selection. Model availability still depends on the Codex account and workspace.
 See the official [Codex model documentation](https://learn.chatgpt.com/docs/models)
 for current availability and selection behavior.
 
-First-class PersonalWiki model selection remains follow-up work. It should pass
+First-class AgentWiki model selection remains follow-up work. It should pass
 an explicit model to every harness and record that model in page dependency and
 run metadata so model changes produce explainable update plans.
 
 Preview generation without writing wiki pages:
 
 ```sh
-personalwiki generate --harness codex --dry-run
+agentwiki generate --harness codex --dry-run
 ```
 
 Unless `--no-scan` is also supplied, `generate --dry-run` still refreshes the
@@ -213,31 +213,31 @@ persisted index. Use `--no-scan` only when a current index already exists.
 
 ## Install agent instructions
 
-PersonalWiki can add a marked, managed section to repository-level assistant
+AgentWiki can add a marked, managed section to repository-level assistant
 instructions:
 
 ```sh
-personalwiki agents install --target codex
-personalwiki agents install --target claude
-personalwiki agents install --target opencode
-personalwiki agents install --target all
+agentwiki agents install --target codex
+agentwiki agents install --target claude
+agentwiki agents install --target opencode
+agentwiki agents install --target all
 ```
 
 The `codex` and `opencode` targets manage `AGENTS.md`; the `claude` target
 manages `CLAUDE.md`; `all` manages both files. Existing content outside the
-PersonalWiki markers is preserved, and rerunning the command is normally a
+AgentWiki markers is preserved, and rerunning the command is normally a
 no-op.
 
 Only project scope is currently supported. If the repository was initialized
 with `--no-agent-files`, the installer remains disabled until
-`no_agent_files` is changed in `.personalwiki/config.yaml`.
+`no_agent_files` is changed in `.agentwiki/config.yaml`.
 
 ## Maintain the wiki after source changes
 
 Use the update planner before changing generated artifacts:
 
 ```sh
-personalwiki update --plan
+agentwiki update --plan
 ```
 
 This command collects the current repository state in memory and compares it
@@ -247,7 +247,7 @@ reports the changed inputs, affected pages, and a reason for each page impact.
 Apply the plan with:
 
 ```sh
-personalwiki update
+agentwiki update
 ```
 
 The updater stages the proposed index and page replacements, regenerates only
@@ -259,8 +259,8 @@ already current.
 Use JSON output in scripts:
 
 ```sh
-personalwiki update --plan --json
-personalwiki update --json
+agentwiki update --plan --json
+agentwiki update --json
 ```
 
 For the normal maintenance loop, prefer `update --plan` followed by `update`
@@ -273,13 +273,13 @@ because page dependencies still describe the previous index.
 Run strict verification whenever wiki content may have changed:
 
 ```sh
-personalwiki verify --strict
+agentwiki verify --strict
 ```
 
 For machine-readable output:
 
 ```sh
-personalwiki verify --strict --json
+agentwiki verify --strict --json
 ```
 
 Verification checks generated Markdown citations against the persisted index.
@@ -290,9 +290,9 @@ restrictions without opening live source files.
 
 This distinction matters:
 
-- `personalwiki verify --strict` answers: "Does this wiki resolve against the
+- `agentwiki verify --strict` answers: "Does this wiki resolve against the
   persisted index?"
-- `personalwiki update --plan` answers: "Has live source drifted from the index,
+- `agentwiki update --plan` answers: "Has live source drifted from the index,
   and which pages are affected?"
 
 Strict mode exits nonzero when errors are present. Warnings are reported but do
@@ -300,10 +300,10 @@ not make strict verification fail.
 
 ## Configuration
 
-Initialization creates `.personalwiki/config.yaml`:
+Initialization creates `.agentwiki/config.yaml`:
 
 ```yaml
-wiki_dir: ".personalwiki"
+wiki_dir: ".agentwiki"
 harness: "none"
 no_agent_files: false
 max_file_bytes: 500000
@@ -311,6 +311,7 @@ include:
   - "**/*"
 exclude:
   - ".git/**"
+  - ".agentwiki/**"
   - ".personalwiki/**"
 ```
 
@@ -318,10 +319,17 @@ Use `--wiki-dir` during initialization to select another project-relative
 artifact directory:
 
 ```sh
-personalwiki init --wiki-dir .project-wiki --harness none
+agentwiki init --wiki-dir .project-wiki --harness none
 ```
 
-PersonalWiki records the custom location so later commands can find it.
+AgentWiki records the custom location so later commands can find it.
+
+Repositories created before the AgentWiki rename can keep using an existing
+`.personalwiki` directory, including a `.personalwiki/location` pointer to a
+custom wiki directory. Commands use the existing `.personalwiki` state when it is
+the only active state and do not silently relocate it to `.agentwiki`. If both
+`.agentwiki` and `.personalwiki` are present, commands fail with an ambiguity
+error so you can choose which state to keep.
 
 The scanner respects configured include/exclude patterns and Git ignore rules.
 Files classified as secret-like are represented without reading or hashing
@@ -343,11 +351,11 @@ already be part of the repository's committed assistant instructions.
 - `scan --changed-only` is reserved but not implemented.
 - `scan --language` is reserved but not implemented.
 - `agents install --scope user` is not implemented; use project scope.
-- PersonalWiki does not yet expose a harness-model flag; see the model-control
+- AgentWiki does not yet expose a harness-model flag; see the model-control
   section for the current per-harness behavior.
 - Symbol extraction is currently focused on Go, TypeScript, and JavaScript.
 - There is no hosted service, web interface, daemon, vector database, direct
   model API integration, or automatic pull-request workflow.
 
-Run `personalwiki --help` to see the command surface supported by the installed
+Run `agentwiki --help` to see the command surface supported by the installed
 binary.

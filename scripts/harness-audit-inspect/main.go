@@ -13,7 +13,12 @@ import (
 	"strings"
 )
 
-const locationFile = ".personalwiki/location"
+const (
+	defaultStateDir     = ".agentwiki"
+	legacyStateDir      = ".personalwiki"
+	defaultLocationFile = defaultStateDir + "/location"
+	legacyLocationFile  = legacyStateDir + "/location"
+)
 
 type runRecord struct {
 	Harness  string `json:"harness"`
@@ -113,13 +118,17 @@ func inspect(repo string) ([]string, error) {
 }
 
 func wikiBaseDir(root *os.Root) (string, error) {
-	wikiDir := ".personalwiki"
-	configInfo, err := lstatNoSymlinks(root, ".personalwiki")
+	stateDir, locationFile, err := discoverStateDir(root)
+	if err != nil {
+		return "", err
+	}
+	wikiDir := stateDir
+	configInfo, err := lstatNoSymlinks(root, stateDir)
 	if err != nil {
 		return "", err
 	}
 	if !configInfo.IsDir() {
-		return "", fmt.Errorf("config path .personalwiki is not a directory")
+		return "", fmt.Errorf("config path %s is not a directory", stateDir)
 	}
 	locationPath := filepath.FromSlash(locationFile)
 	info, err := lstatNoSymlinks(root, locationPath)
@@ -147,6 +156,35 @@ func wikiBaseDir(root *os.Root) (string, error) {
 		return "", fmt.Errorf("wiki path %s is not a directory", clean)
 	}
 	return clean, nil
+}
+
+func discoverStateDir(root *os.Root) (string, string, error) {
+	defaultActive, err := existsNoSymlink(root, defaultStateDir)
+	if err != nil {
+		return "", "", err
+	}
+	legacyActive, err := existsNoSymlink(root, legacyStateDir)
+	if err != nil {
+		return "", "", err
+	}
+	if defaultActive && legacyActive {
+		return "", "", fmt.Errorf("both %s and %s contain AgentWiki state; remove one after choosing which state to keep", defaultStateDir, legacyStateDir)
+	}
+	if legacyActive {
+		return legacyStateDir, legacyLocationFile, nil
+	}
+	return defaultStateDir, defaultLocationFile, nil
+}
+
+func existsNoSymlink(root *os.Root, path string) (bool, error) {
+	info, err := lstatNoSymlinks(root, path)
+	if err == nil {
+		return info.IsDir(), nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 func safeProjectRelativeDir(value string) (string, error) {
