@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -222,6 +223,138 @@ func TestApplyUpdateRegeneratesHarnessPageAndRecordsRun(t *testing.T) {
 	}
 }
 
+func TestApplyUpdateRepairsInvalidHarnessDraftBeforeCommit(t *testing.T) {
+	root, cfg := scannedDependencyFixture(t)
+	cfg.Harness = "fake"
+	oldMarkdown := "# Architecture\n\n## Summary\n\nOld behavior: `main.go:1-3`.\n"
+	if _, err := GenerateHarness(context.Background(), HarnessOptions{Root: root, Config: cfg, Harness: fakeHarness{markdown: oldMarkdown}}); err != nil {
+		t.Fatal(err)
+	}
+	baseDir := filepath.Join(root, cfg.WikiDir)
+	previous, err := index.Load(baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dependencies, err := update.LoadDependencies(baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n\nfunc changed() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	current, err := scanner.Collect(context.Background(), scanner.Options{Root: root, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := buildTestPlan(t, baseDir, previous, current, dependencies, cfg.Harness)
+	repaired := "# Architecture\n\n## Summary\n\nRepaired behavior: `main.go:1-5`.\n"
+	fake := &sequenceHarness{markdown: []string{
+		"# Architecture\n\n## Summary\n\nInvalid behavior: `main.go:18-58`.\n",
+		repaired,
+	}}
+
+	result, err := ApplyUpdate(context.Background(), UpdateOptions{
+		Root: root, Config: cfg, Current: current, Plan: plan, Dependencies: dependencies, DependencyValid: true, Harness: fake,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls != 2 {
+		t.Fatalf("harness calls = %d, want update initial plus repair", fake.calls)
+	}
+	if !containsString(result.ChangedPages, ArchitecturePage) {
+		t.Fatalf("changed pages = %v, want architecture", result.ChangedPages)
+	}
+	content, err := os.ReadFile(filepath.Join(baseDir, "wiki", ArchitecturePage))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != repaired {
+		t.Fatalf("architecture = %q, want repaired page", content)
+	}
+	results := harnessResultFiles(t, baseDir)
+	if len(results) != 3 {
+		t.Fatalf("run results = %v, want initial generation plus update initial/repair", results)
+	}
+	if record := readFileString(t, results[1]); !strings.Contains(record, `"purpose": "initial"`) || !strings.Contains(record, "[redacted: raw harness output is not persisted]") {
+		t.Fatalf("update initial record = %q, want redacted failed attempt", record)
+	}
+	if record := readFileString(t, results[2]); !strings.Contains(record, `"purpose": "repair"`) || !strings.Contains(record, "Repaired behavior") {
+		t.Fatalf("update repair record = %q, want successful repair", record)
+	}
+}
+
+func TestApplyUpdateRepeatedInvalidHarnessOutputLeavesFinalArtifactsUnchanged(t *testing.T) {
+	root, cfg := scannedDependencyFixture(t)
+	cfg.Harness = "fake"
+	oldMarkdown := "# Architecture\n\n## Summary\n\nOld behavior: `main.go:1-3`.\n"
+	if _, err := GenerateHarness(context.Background(), HarnessOptions{Root: root, Config: cfg, Harness: fakeHarness{markdown: oldMarkdown}}); err != nil {
+		t.Fatal(err)
+	}
+	baseDir := filepath.Join(root, cfg.WikiDir)
+	previous, err := index.Load(baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dependencies, err := update.LoadDependencies(baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n\nfunc changed() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	current, err := scanner.Collect(context.Background(), scanner.Options{Root: root, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := buildTestPlan(t, baseDir, previous, current, dependencies, cfg.Harness)
+	before := snapshotFinalArtifacts(t, baseDir)
+	fake := &sequenceHarness{markdown: []string{
+		"# Architecture\n\n## Summary\n\nInvalid behavior: `missing.go:1-2`.\n",
+		"# Architecture\n\n## Summary\n\nStill invalid: `missing.go:1-2`.\n",
+	}}
+
+	_, err = ApplyUpdate(context.Background(), UpdateOptions{
+		Root: root, Config: cfg, Current: current, Plan: plan, Dependencies: dependencies, DependencyValid: true, Harness: fake,
+	})
+	if err == nil {
+		t.Fatal("ApplyUpdate succeeded with repeated invalid harness output")
+	}
+	if fake.calls != 2 {
+		t.Fatalf("harness calls = %d, want exactly one repair", fake.calls)
+	}
+	after := snapshotFinalArtifacts(t, baseDir)
+	if !reflect.DeepEqual(after, before) {
+		t.Fatal("final PersonalWiki artifacts changed after failed harness repair")
+	}
+	page, err := os.ReadFile(filepath.Join(baseDir, "wiki", ArchitecturePage))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(page) != oldMarkdown {
+		t.Fatalf("architecture = %q, want previous page", page)
+	}
+}
+
+func TestApplyUpdateAlreadyCurrentDoesNotInvokeHarness(t *testing.T) {
+	fake := &sequenceHarness{markdown: []string{"# Architecture\n\nShould not run `main.go:1-1`.\n"}}
+
+	result, err := ApplyUpdate(context.Background(), UpdateOptions{
+		Root:    t.TempDir(),
+		Plan:    update.Plan{AlreadyCurrent: true},
+		Harness: fake,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls != 0 {
+		t.Fatalf("harness calls = %d, want no-op update to skip harness", fake.calls)
+	}
+	if len(result.EvaluatedPages) != 0 || len(result.ChangedPages) != 0 {
+		t.Fatalf("result = %#v, want empty no-op result", result)
+	}
+}
+
 func TestApplyUpdateRollsBackWhenHarnessAuditCannotBeRecorded(t *testing.T) {
 	root, cfg := scannedDependencyFixture(t)
 	cfg.Harness = "fake"
@@ -353,4 +486,15 @@ func snapshotArtifacts(t *testing.T, root string) map[string]artifactEntry {
 		t.Fatal(err)
 	}
 	return result
+}
+
+func snapshotFinalArtifacts(t *testing.T, root string) map[string]artifactEntry {
+	t.Helper()
+	artifacts := snapshotArtifacts(t, root)
+	for name := range artifacts {
+		if strings.HasPrefix(name, "runs/") || strings.HasPrefix(name, ".update-stage-") {
+			delete(artifacts, name)
+		}
+	}
+	return artifacts
 }

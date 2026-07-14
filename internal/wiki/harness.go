@@ -63,19 +63,12 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 		Prompt:   prompt,
 		Timeout:  harness.DefaultTimeout(opts.Timeout),
 	}
-	started := time.Now().UTC()
-	result, runErr := opts.Harness.Generate(ctx, req)
-	if result.Harness == "" {
-		result.Harness = opts.Harness.Name()
-	}
-	if result.Page == "" {
-		result.Page = ArchitecturePage
-	}
+	result, audit, runErr := runValidatedHarness(ctx, opts.Harness, req, idx)
 	if runErr != nil {
-		if _, err := harness.WriteRun(baseDir, req, result, runErr, started); err != nil {
+		if _, err := writeHarnessAudit(baseDir, audit, runErr); err != nil {
 			return GenerateResult{}, err
 		}
-		return GenerateResult{}, fmt.Errorf("%s harness: %w", opts.Harness.Name(), runErr)
+		return GenerateResult{}, runErr
 	}
 	// Ordering/semantics: architecture.md is written ONLY after
 	// validateHarnessMarkdown passes. That validator is a superset of what the
@@ -84,27 +77,25 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 	// flagged by verify — the post-`verify` step is redundant defense, not the
 	// gate. On any validation failure the page is not written; only the (redacted)
 	// run record is persisted.
-	if err := validateHarnessMarkdown(ArchitecturePage, result.Markdown, idx); err != nil {
-		if _, writeErr := harness.WriteRun(baseDir, req, result, err, started); writeErr != nil {
-			return GenerateResult{}, writeErr
-		}
-		return GenerateResult{}, err
-	}
 	dependency, err := buildPageDependency(idx, ArchitecturePage, "harness", architectureGenerator, opts.Harness.Name(), result.Markdown, architectureInputs, prompt, false)
 	if err != nil {
-		if _, writeErr := harness.WriteRun(baseDir, req, result, err, started); writeErr != nil {
+		if _, writeErr := writeHarnessAudit(baseDir, audit, err); writeErr != nil {
 			return GenerateResult{}, writeErr
 		}
 		return GenerateResult{}, err
 	}
-	rollback, err := commitPagesAndDependencies(baseDir, map[string]string{ArchitecturePage: result.Markdown}, []update.PageDependency{dependency})
+	rollback, err := commitPagesAndDependencies(
+		baseDir,
+		map[string]string{ArchitecturePage: result.Markdown},
+		[]update.PageDependency{dependency},
+	)
 	if err != nil {
-		if _, writeErr := harness.WriteRun(baseDir, req, result, err, started); writeErr != nil {
+		if _, writeErr := writeHarnessAudit(baseDir, audit, err); writeErr != nil {
 			return GenerateResult{}, writeErr
 		}
 		return GenerateResult{}, err
 	}
-	if _, err := harness.WriteRun(baseDir, req, result, nil, started); err != nil {
+	if _, err := writeHarnessAudit(baseDir, audit, nil); err != nil {
 		return GenerateResult{}, rollbackAfter(err, rollback)
 	}
 	return GenerateResult{Pages: pages}, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"time"
 
@@ -30,9 +31,14 @@ type candidateOptions struct {
 }
 
 type harnessAudit struct {
+	attempts []harnessAttemptAudit
+}
+
+type harnessAttemptAudit struct {
 	request harness.RunRequest
 	result  harness.RunResult
 	started time.Time
+	err     error
 }
 
 func buildCandidates(ctx context.Context, opts candidateOptions) ([]PageCandidate, *harnessAudit, error) {
@@ -97,19 +103,8 @@ func buildArchitectureCandidate(ctx context.Context, opts candidateOptions) (Pag
 		Prompt:   prompt,
 		Timeout:  harness.DefaultTimeout(opts.Timeout),
 	}
-	started := time.Now().UTC()
-	result, err := opts.Harness.Generate(ctx, request)
-	if result.Harness == "" {
-		result.Harness = opts.Harness.Name()
-	}
-	if result.Page == "" {
-		result.Page = ArchitecturePage
-	}
-	audit := &harnessAudit{request: request, result: result, started: started}
+	result, audit, err := runValidatedHarness(ctx, opts.Harness, request, opts.Index)
 	if err != nil {
-		return PageCandidate{}, audit, fmt.Errorf("%s harness: %w", opts.Harness.Name(), err)
-	}
-	if err := validateHarnessMarkdown(ArchitecturePage, result.Markdown, opts.Index); err != nil {
 		return PageCandidate{}, audit, err
 	}
 	dependency, err := buildPageDependency(opts.Index, ArchitecturePage, "harness", architectureGenerator, opts.Harness.Name(), result.Markdown, architectureInputs, prompt, false)
@@ -119,9 +114,24 @@ func buildArchitectureCandidate(ctx context.Context, opts candidateOptions) (Pag
 	return PageCandidate{Name: ArchitecturePage, Markdown: result.Markdown, Dependency: dependency}, audit, nil
 }
 
-func writeHarnessAudit(baseDir string, audit *harnessAudit, runErr error) (string, error) {
+func writeHarnessAudit(baseDir string, audit *harnessAudit, runErr error) ([]string, error) {
 	if audit == nil {
-		return "", nil
+		return nil, nil
 	}
-	return harness.WriteRun(baseDir, audit.request, audit.result, runErr, audit.started)
+	runDirs := make([]string, 0, len(audit.attempts))
+	for i, attempt := range audit.attempts {
+		attemptErr := attempt.err
+		if runErr != nil && i == len(audit.attempts)-1 {
+			attemptErr = runErr
+		}
+		runDir, err := harness.WriteRun(baseDir, attempt.request, attempt.result, attemptErr, attempt.started)
+		if err != nil {
+			for _, dir := range runDirs {
+				_ = os.RemoveAll(dir)
+			}
+			return nil, err
+		}
+		runDirs = append(runDirs, runDir)
+	}
+	return runDirs, nil
 }

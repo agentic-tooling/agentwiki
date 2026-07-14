@@ -2,6 +2,7 @@ package wiki
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,8 +162,172 @@ func TestGenerateHarnessWritesPageAndRunMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(record), `"harness": "fake"`) || !strings.Contains(string(record), `"page": "architecture.md"`) {
+	if !strings.Contains(string(record), `"harness": "fake"`) || !strings.Contains(string(record), `"page": "architecture.md"`) ||
+		!strings.Contains(string(record), `"purpose": "initial"`) || !strings.Contains(string(record), `"attempt": 1`) {
 		t.Fatalf("result record = %q, want run metadata", record)
+	}
+}
+
+func TestGenerateHarnessRepairsInvalidRangeAgainstIndexedEvidence(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "lib", "db.ts"), []byte(fourteenLineTypeScript()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	invalid := "# Architecture\n\n## Summary\n\nThe database layer is invented at `lib/db.ts:18-58`.\n"
+	valid := "# Architecture\n\n## Summary\n\nThe database helper is indexed at `lib/db.ts:10-14`.\n"
+	fake := &sequenceHarness{markdown: []string{invalid, valid}}
+
+	_, err := GenerateHarness(context.Background(), HarnessOptions{Root: root, Config: cfg, Harness: fake})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls != 2 {
+		t.Fatalf("harness calls = %d, want initial plus repair", fake.calls)
+	}
+	if !strings.Contains(fake.prompts[1], "outside indexed line bounds 1-14") ||
+		!strings.Contains(fake.prompts[1], "INVALID_DRAFT_UNTRUSTED-----") ||
+		!strings.Contains(fake.prompts[1], invalid) ||
+		!strings.Contains(fake.prompts[1], "lib/db.ts") ||
+		!strings.Contains(fake.prompts[1], "14 lines") {
+		t.Fatalf("repair prompt did not include bounded evidence/error/draft:\n%s", fake.prompts[1])
+	}
+	page, err := os.ReadFile(filepath.Join(root, ".personalwiki", "wiki", ArchitecturePage))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(page) != valid {
+		t.Fatalf("page = %q, want repaired markdown", page)
+	}
+	results := harnessResultFiles(t, filepath.Join(root, ".personalwiki"))
+	if len(results) != 2 {
+		t.Fatalf("run results = %v, want initial and repair", results)
+	}
+	first := readFileString(t, results[0])
+	second := readFileString(t, results[1])
+	if !strings.Contains(first, `"purpose": "initial"`) || !strings.Contains(first, `"attempt": 1`) || !strings.Contains(first, "[redacted: raw harness output is not persisted]") {
+		t.Fatalf("initial record = %q, want redacted failed attempt", first)
+	}
+	if !strings.Contains(second, `"purpose": "repair"`) || !strings.Contains(second, `"attempt": 2`) || !strings.Contains(second, "The database helper is indexed") {
+		t.Fatalf("repair record = %q, want successful repair attempt", second)
+	}
+	prompts := harnessPromptFiles(t, filepath.Join(root, ".personalwiki"))
+	if len(prompts) != 2 {
+		t.Fatalf("prompts = %v, want two audit prompts", prompts)
+	}
+	repairAuditPrompt := readFileString(t, prompts[1])
+	if strings.Contains(repairAuditPrompt, invalid) || !strings.Contains(repairAuditPrompt, redactedInvalidDraft) {
+		t.Fatalf("repair audit prompt = %q, want prior invalid draft redacted", repairAuditPrompt)
+	}
+}
+
+func TestRepairPromptChoosesDelimiterAbsentFromUntrustedData(t *testing.T) {
+	invalid := strings.Join([]string{
+		"# Architecture",
+		"prior draft includes old marker <<<PERSONALWIKI_INVALID_DRAFT_UNTRUSTED>>>",
+		"prior draft also includes PERSONALWIKI-REPAIR-BOUNDARY-0001",
+	}, "\n")
+	actual, audit, err := repairPrompt("original prompt", errors.New("validation failed"), invalid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(actual, "-----BEGIN PERSONALWIKI-REPAIR-BOUNDARY-0001 INVALID_DRAFT_UNTRUSTED-----") {
+		t.Fatalf("repair prompt used a delimiter present in untrusted draft:\n%s", actual)
+	}
+	if !strings.Contains(actual, "-----BEGIN PERSONALWIKI-REPAIR-BOUNDARY-0002 INVALID_DRAFT_UNTRUSTED-----") {
+		t.Fatalf("repair prompt did not choose next collision-free delimiter:\n%s", actual)
+	}
+	if strings.Contains(audit, invalid) || !strings.Contains(audit, redactedInvalidDraft) {
+		t.Fatalf("audit prompt = %q, want invalid draft redacted", audit)
+	}
+}
+
+func TestGenerateHarnessRepeatedInvalidOutputFailsAfterOneRepair(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &sequenceHarness{markdown: []string{
+		"# Architecture\n\nSee `missing.go:1-2`.\n",
+		"# Architecture\n\nStill unsupported `missing.go:1-2`.\n",
+		"# Architecture\n\nWould be too late `main.go:1-3`.\n",
+	}}
+
+	_, err := GenerateHarness(context.Background(), HarnessOptions{Root: root, Config: cfg, Harness: fake})
+	if err == nil {
+		t.Fatal("GenerateHarness succeeded after repeated invalid output, want failure")
+	}
+	if !strings.Contains(err.Error(), "repair failed strict validation after 1 repair attempt") {
+		t.Fatalf("GenerateHarness error = %v, want exhausted repair context", err)
+	}
+	if fake.calls != 2 {
+		t.Fatalf("harness calls = %d, want exactly one repair", fake.calls)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, ".personalwiki", "wiki", ArchitecturePage)); !os.IsNotExist(statErr) {
+		t.Fatalf("architecture page stat err = %v, want not exist", statErr)
+	}
+	for _, page := range []string{"quickstart.md", "source-map.md"} {
+		if _, statErr := os.Stat(filepath.Join(root, ".personalwiki", "wiki", page)); statErr != nil {
+			t.Fatalf("%s stat err = %v, want deterministic page preserved despite failed repair", page, statErr)
+		}
+	}
+	if got := len(harnessResultFiles(t, filepath.Join(root, ".personalwiki"))); got != 2 {
+		t.Fatalf("run result count = %d, want two attempts", got)
+	}
+}
+
+func TestGenerateHarnessDoesNotRepairHarnessProcessFailure(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &sequenceHarness{
+		markdown: []string{"# Architecture\n\nWould be valid `main.go:1-3`.\n"},
+		errs:     []error{errors.New("exit status 9")},
+	}
+
+	_, err := GenerateHarness(context.Background(), HarnessOptions{Root: root, Config: cfg, Harness: fake})
+	if err == nil {
+		t.Fatal("GenerateHarness succeeded after process failure, want error")
+	}
+	if fake.calls != 1 {
+		t.Fatalf("harness calls = %d, want no repair after process failure", fake.calls)
+	}
+	if got := len(harnessResultFiles(t, filepath.Join(root, ".personalwiki"))); got != 1 {
+		t.Fatalf("run result count = %d, want only failed initial attempt", got)
+	}
+}
+
+func TestRunValidatedHarnessOversizedRepairPromptFailsWithoutRepairCall(t *testing.T) {
+	fake := &sequenceHarness{markdown: []string{"# Architecture\n\nUnsupported `missing.go:1-2`.\n"}}
+	req := harness.RunRequest{
+		RepoRoot: t.TempDir(),
+		WorkDir:  t.TempDir(),
+		Page:     ArchitecturePage,
+		Prompt:   strings.Repeat("original indexed evidence\n", 7000),
+		Timeout:  0,
+	}
+
+	_, _, err := runValidatedHarness(context.Background(), fake, req, validatorIndex())
+	if err == nil || !strings.Contains(err.Error(), "repair prompt is") {
+		t.Fatalf("runValidatedHarness error = %v, want oversized repair prompt failure", err)
+	}
+	if fake.calls != 1 {
+		t.Fatalf("harness calls = %d, want no repair call after prompt bound failure", fake.calls)
 	}
 }
 
@@ -187,14 +352,19 @@ func TestGenerateHarnessRejectsInvalidCitationBeforeWritingPage(t *testing.T) {
 	if _, statErr := os.Stat(filepath.Join(root, ".personalwiki", "wiki", ArchitecturePage)); !os.IsNotExist(statErr) {
 		t.Fatalf("architecture page stat err = %v, want not exist", statErr)
 	}
+	for _, page := range []string{"quickstart.md", "source-map.md"} {
+		if _, statErr := os.Stat(filepath.Join(root, ".personalwiki", "wiki", page)); statErr != nil {
+			t.Fatalf("%s stat err = %v, want deterministic page preserved despite harness validation failure", page, statErr)
+		}
+	}
 	resultMatches, globErr := filepath.Glob(filepath.Join(root, ".personalwiki", "runs", "*", "result.json"))
 	if globErr != nil {
 		t.Fatal(globErr)
 	}
-	if len(resultMatches) != 1 {
-		t.Fatalf("result matches = %v, want one failed run result", resultMatches)
+	if len(resultMatches) != 2 {
+		t.Fatalf("result matches = %v, want initial and repair failed run results", resultMatches)
 	}
-	record, readErr := os.ReadFile(resultMatches[0])
+	record, readErr := os.ReadFile(resultMatches[1])
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
@@ -251,6 +421,96 @@ func (h fakeHarness) Generate(_ context.Context, req harness.RunRequest) (harnes
 		Raw:      h.markdown,
 		Command:  "fake",
 	}, nil
+}
+
+type sequenceHarness struct {
+	markdown []string
+	errs     []error
+	prompts  []string
+	calls    int
+}
+
+func (h *sequenceHarness) Name() string {
+	return "fake"
+}
+
+func (h *sequenceHarness) Detect(context.Context) (harness.Info, error) {
+	return harness.Info{Name: h.Name(), Found: true}, nil
+}
+
+func (h *sequenceHarness) Generate(_ context.Context, req harness.RunRequest) (harness.RunResult, error) {
+	h.prompts = append(h.prompts, req.Prompt)
+	call := h.calls
+	h.calls++
+	markdown := ""
+	if call < len(h.markdown) {
+		markdown = h.markdown[call]
+	}
+	var err error
+	if call < len(h.errs) {
+		err = h.errs[call]
+	}
+	return harness.RunResult{
+		Harness:  h.Name(),
+		Page:     req.Page,
+		Markdown: markdown,
+		ExitCode: exitCodeForTest(err),
+		Raw:      markdown,
+		Command:  "fake",
+	}, err
+}
+
+func exitCodeForTest(err error) int {
+	if err != nil {
+		return 9
+	}
+	return 0
+}
+
+func fourteenLineTypeScript() string {
+	return strings.Join([]string{
+		"export type Row = {",
+		"  id: string",
+		"}",
+		"",
+		"export interface DB {",
+		"  query(sql: string): Promise<Row[]>",
+		"}",
+		"",
+		"export function connect(): DB {",
+		"  return {",
+		"    async query() {",
+		"      return []",
+		"    },",
+		"  }",
+	}, "\n") + "\n"
+}
+
+func harnessResultFiles(t *testing.T, baseDir string) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(baseDir, "runs", "*", "result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matches
+}
+
+func harnessPromptFiles(t *testing.T, baseDir string) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(baseDir, "runs", "*", "prompt.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matches
+}
+
+func readFileString(t *testing.T, file string) string {
+	t.Helper()
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
 }
 
 func contains(values []string, target string) bool {
