@@ -27,6 +27,8 @@ type UpdateOptions struct {
 	Dependencies    update.DependencyState
 	DependencyValid bool
 	Harness         harness.Harness
+	Model           string
+	Timeout         time.Duration
 	Now             func() time.Time
 }
 
@@ -77,7 +79,7 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		pages = append(pages, pagePlan.Page)
 	}
 	candidates, audit, err := buildCandidates(ctx, candidateOptions{
-		Root: opts.Root, BaseDir: baseDir, IndexDir: filepath.Join(baseDir, "index"), WikiDir: cfg.WikiDir, Index: proposed, Pages: pages, Harness: opts.Harness,
+		Root: opts.Root, BaseDir: baseDir, IndexDir: filepath.Join(baseDir, "index"), WikiDir: cfg.WikiDir, Index: proposed, Pages: pages, Harness: opts.Harness, Model: opts.Model, Timeout: opts.Timeout,
 	})
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)

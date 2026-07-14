@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/harness"
@@ -227,6 +228,49 @@ func TestGenerateHarnessRepairsInvalidRangeAgainstIndexedEvidence(t *testing.T) 
 	}
 }
 
+func TestGenerateHarnessReusesTimeoutAndModelOnRepair(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &sequenceHarness{markdown: []string{
+		"# Architecture\n\nUnsupported `missing.go:1-2`.\n",
+		"# Architecture\n\nThe entrypoint is `main.go:1-3`.\n",
+	}}
+
+	_, err := GenerateHarness(context.Background(), HarnessOptions{
+		Root: root, Config: cfg, Harness: fake, Model: "test-model", Timeout: 11 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls != 2 {
+		t.Fatalf("calls = %d, want initial plus repair", fake.calls)
+	}
+	for i := 0; i < 2; i++ {
+		if fake.models[i] != "test-model" {
+			t.Fatalf("models = %#v, want test-model for both attempts", fake.models)
+		}
+		if fake.timeouts[i] != 11*time.Second {
+			t.Fatalf("timeouts = %#v, want 11s for both attempts", fake.timeouts)
+		}
+	}
+	results := harnessResultFiles(t, filepath.Join(root, ".agentwiki"))
+	if len(results) != 2 {
+		t.Fatalf("run results = %v, want two attempts", results)
+	}
+	for _, result := range results {
+		record := readFileString(t, result)
+		if !strings.Contains(record, `"requested_model": "test-model"`) || !strings.Contains(record, `"timeout": "11s"`) {
+			t.Fatalf("run record = %s, want model and timeout", record)
+		}
+	}
+}
+
 func TestRepairPromptChoosesDelimiterAbsentFromUntrustedData(t *testing.T) {
 	invalid := strings.Join([]string{
 		"# Architecture",
@@ -309,6 +353,32 @@ func TestGenerateHarnessDoesNotRepairHarnessProcessFailure(t *testing.T) {
 	}
 	if got := len(harnessResultFiles(t, filepath.Join(root, ".agentwiki"))); got != 1 {
 		t.Fatalf("run result count = %d, want only failed initial attempt", got)
+	}
+}
+
+func TestGenerateHarnessDoesNotRepairTimeoutFailure(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &sequenceHarness{
+		markdown: []string{"# Architecture\n\nWould be valid `main.go:1-3`.\n"},
+		errs:     []error{context.DeadlineExceeded},
+	}
+
+	_, err := GenerateHarness(context.Background(), HarnessOptions{Root: root, Config: cfg, Harness: fake, Timeout: time.Second})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("GenerateHarness error = %v, want context deadline", err)
+	}
+	if fake.calls != 1 {
+		t.Fatalf("harness calls = %d, want no repair after timeout", fake.calls)
+	}
+	if got := len(harnessResultFiles(t, filepath.Join(root, ".agentwiki"))); got != 1 {
+		t.Fatalf("run result count = %d, want only timed-out initial attempt", got)
 	}
 }
 
@@ -427,6 +497,8 @@ type sequenceHarness struct {
 	markdown []string
 	errs     []error
 	prompts  []string
+	models   []string
+	timeouts []time.Duration
 	calls    int
 }
 
@@ -440,6 +512,8 @@ func (h *sequenceHarness) Detect(context.Context) (harness.Info, error) {
 
 func (h *sequenceHarness) Generate(_ context.Context, req harness.RunRequest) (harness.RunResult, error) {
 	h.prompts = append(h.prompts, req.Prompt)
+	h.models = append(h.models, req.Model)
+	h.timeouts = append(h.timeouts, req.Timeout)
 	call := h.calls
 	h.calls++
 	markdown := ""

@@ -9,8 +9,12 @@ var openCodeGenerateEnv = []string{
 	"OPENCODE_DISABLE_AUTOUPDATE=true",
 }
 
-func openCodeGenerateArgs() []string {
-	return []string{"run", "--pure"}
+func openCodeGenerateArgs(model string) []string {
+	args := []string{"run", "--pure"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return args
 }
 
 type OpenCode struct {
@@ -37,7 +41,7 @@ func (h OpenCode) adapter() stdoutAdapter {
 	return stdoutAdapter{
 		name:      h.Name(),
 		command:   openCodeCommand,
-		args:      openCodeGenerateArgs(),
+		args:      openCodeGenerateArgs,
 		env:       append([]string(nil), openCodeGenerateEnv...),
 		promptArg: true,
 		runner:    h.Runner,

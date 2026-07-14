@@ -10,7 +10,7 @@ import (
 type stdoutAdapter struct {
 	name      string
 	command   string
-	args      []string
+	args      func(string) []string
 	env       []string
 	promptArg bool
 	runner    CommandRunner
@@ -40,7 +40,7 @@ func (h stdoutAdapter) generate(ctx context.Context, req RunRequest) (RunResult,
 	if workDir == "" {
 		workDir = req.RepoRoot
 	}
-	args := append([]string(nil), h.args...)
+	args := h.args(req.Model)
 	recordedArgs := append([]string(nil), args...)
 	auditEnv := auditableHarnessEnv(h.env)
 	stdin := req.Prompt

@@ -79,6 +79,37 @@ func TestMergeDependencyStateReplacesPagesWithoutWriting(t *testing.T) {
 	}
 }
 
+func TestDependencyModelMetadataRoundTripAndLegacyMissingFields(t *testing.T) {
+	base := t.TempDir()
+	page := validPage("architecture.md")
+	page.Kind = "harness"
+	page.Harness = "codex"
+	page.Model = "requested-model"
+	page.EffectiveModel = "effective-model"
+	if _, err := MergeDependencies(base, []PageDependency{page}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := LoadDependencies(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Pages) != 1 || state.Pages[0].Model != "requested-model" || state.Pages[0].EffectiveModel != "effective-model" {
+		t.Fatalf("state = %#v, want model metadata preserved", state)
+	}
+
+	legacy := []byte(`{"schema_version":1,"pages":[{"page":"architecture.md","kind":"harness","generator":"architecture/v1","harness":"codex","index_hash":"index","index_inputs":["files"],"input_hash":"input","output_hash":"output"}]}`)
+	if err := os.WriteFile(filepath.Join(base, DependenciesFileName), legacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	state, err = LoadDependencies(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pages[0].Model != "" || state.Pages[0].EffectiveModel != "" {
+		t.Fatalf("legacy page = %#v, want empty model fields", state.Pages[0])
+	}
+}
+
 func TestDependencyStateRejectsUnsupportedVersionAndUnsafePath(t *testing.T) {
 	base := t.TempDir()
 	if err := os.WriteFile(filepath.Join(base, DependenciesFileName), []byte(`{"schema_version":2,"pages":[]}`), 0o644); err != nil {

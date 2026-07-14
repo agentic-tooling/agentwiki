@@ -9,22 +9,27 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
-	defaultMaxFileBytes = 500000
-	DefaultWikiDir      = ".agentwiki"
-	LegacyWikiDir       = ".personalwiki"
+	defaultMaxFileBytes   = 500000
+	DefaultWikiDir        = ".agentwiki"
+	LegacyWikiDir         = ".personalwiki"
+	DefaultHarnessTimeout = 5 * time.Minute
+	MaxHarnessTimeout     = time.Hour
 )
 
 // Config is the project-level AgentWiki configuration.
 type Config struct {
-	WikiDir      string
-	Harness      string
-	NoAgentFiles bool
-	MaxFileBytes int64
-	Include      []string
-	Exclude      []string
+	WikiDir        string
+	Harness        string
+	Model          string
+	HarnessTimeout time.Duration
+	NoAgentFiles   bool
+	MaxFileBytes   int64
+	Include        []string
+	Exclude        []string
 }
 
 // InitOptions controls config initialization.
@@ -35,12 +40,13 @@ type InitOptions struct {
 // Default returns the v0 default configuration.
 func Default() Config {
 	return Config{
-		WikiDir:      DefaultWikiDir,
-		Harness:      "none",
-		NoAgentFiles: false,
-		MaxFileBytes: defaultMaxFileBytes,
-		Include:      []string{"**/*"},
-		Exclude:      []string{".git/**", DefaultWikiDir + "/**", LegacyWikiDir + "/**"},
+		WikiDir:        DefaultWikiDir,
+		Harness:        "none",
+		HarnessTimeout: DefaultHarnessTimeout,
+		NoAgentFiles:   false,
+		MaxFileBytes:   defaultMaxFileBytes,
+		Include:        []string{"**/*"},
+		Exclude:        []string{".git/**", DefaultWikiDir + "/**", LegacyWikiDir + "/**"},
 	}
 }
 
@@ -86,6 +92,14 @@ func Write(path string, cfg Config) error {
 	w := bufio.NewWriter(file)
 	fmt.Fprintf(w, "wiki_dir: %s\n", quoteYAMLString(cfg.WikiDir))
 	fmt.Fprintf(w, "harness: %s\n", quoteYAMLString(cfg.Harness))
+	if cfg.Model != "" {
+		fmt.Fprintf(w, "model: %s\n", quoteYAMLString(cfg.Model))
+	}
+	timeout := cfg.HarnessTimeout
+	if timeout == 0 {
+		timeout = DefaultHarnessTimeout
+	}
+	fmt.Fprintf(w, "harness_timeout: %s\n", quoteYAMLString(timeout.String()))
 	fmt.Fprintf(w, "no_agent_files: %t\n", cfg.NoAgentFiles)
 	fmt.Fprintf(w, "max_file_bytes: %d\n", cfg.MaxFileBytes)
 	writeList(w, "include", cfg.Include)
@@ -150,6 +164,22 @@ func Load(path string) (Config, error) {
 				return Config{}, err
 			}
 			cfg.Harness = value
+		case "model":
+			value, err := parseYAMLString(value)
+			if err != nil {
+				return Config{}, err
+			}
+			cfg.Model = value
+		case "harness_timeout":
+			value, err := parseYAMLString(value)
+			if err != nil {
+				return Config{}, err
+			}
+			parsed, err := ParseHarnessTimeout(value)
+			if err != nil {
+				return Config{}, fmt.Errorf("harness_timeout: %w", err)
+			}
+			cfg.HarnessTimeout = parsed
 		case "no_agent_files":
 			parsed, err := strconv.ParseBool(value)
 			if err != nil {
@@ -176,6 +206,30 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func ParseHarnessTimeout(value string) (time.Duration, error) {
+	if strings.TrimSpace(value) == "" {
+		return 0, errors.New("must not be empty")
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, err
+	}
+	if err := ValidateHarnessTimeout(parsed); err != nil {
+		return 0, err
+	}
+	return parsed, nil
+}
+
+func ValidateHarnessTimeout(timeout time.Duration) error {
+	if timeout <= 0 {
+		return fmt.Errorf("must be greater than 0")
+	}
+	if timeout > MaxHarnessTimeout {
+		return fmt.Errorf("must be %s or less", MaxHarnessTimeout)
+	}
+	return nil
 }
 
 func parseYAMLString(value string) (string, error) {

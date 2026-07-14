@@ -69,6 +69,66 @@ func TestInitWritesConfigAndDirs(t *testing.T) {
 	}
 }
 
+func TestInitPersistsModelAndTimeout(t *testing.T) {
+	dir := t.TempDir()
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+	if err := os.WriteFile(filepath.Join(dir, ".git"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"init", "--harness", "codex", "--model", "gpt custom", "--timeout", "45s"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	cfg, err := config.Load(filepath.Join(dir, ".agentwiki", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model != "gpt custom" || cfg.HarnessTimeout != 45*time.Second {
+		t.Fatalf("config = %#v, want model and timeout persisted", cfg)
+	}
+}
+
+func TestInitRejectsModelWithHarnessNone(t *testing.T) {
+	dir := t.TempDir()
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+	if err := os.WriteFile(filepath.Join(dir, ".git"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"init", "--model", "gpt custom"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("Run(init --model) code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "--model requires") {
+		t.Fatalf("stderr = %q, want model/harness diagnostic", stderr.String())
+	}
+}
+
 func TestAgentsInstallCreatesManagedBlocksAndIsIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	runGit(t, dir, "init")
@@ -255,6 +315,109 @@ func TestGenerateHarnessNoneWritesWiki(t *testing.T) {
 		if !strings.Contains(string(content), "main.go") {
 			t.Fatalf("%s = %q, want main.go citation", path, content)
 		}
+	}
+}
+
+func TestGenerateRejectsModelWhenResolvedHarnessNone(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code := Run(context.Background(), []string{"generate", "--model", "gpt custom"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("Run(generate --model) code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "--model requires") {
+		t.Fatalf("stderr = %q, want model/harness diagnostic", stderr.String())
+	}
+}
+
+func TestGenerateRejectsInvalidTimeoutBeforeScan(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code := Run(context.Background(), []string{"generate", "--timeout", "0s"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("Run(generate --timeout 0s) code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "--timeout") || !strings.Contains(stderr.String(), "greater than 0") {
+		t.Fatalf("stderr = %q, want timeout diagnostic", stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".agentwiki", "index", "files.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("files.jsonl stat error = %v, want no scan after invalid timeout", err)
+	}
+}
+
+func TestUpdateRejectsInvalidTimeout(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code := Run(context.Background(), []string{"update", "--plan", "--timeout", "90m"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("Run(update --timeout 90m) code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "1h0m0s or less") {
+		t.Fatalf("stderr = %q, want max timeout diagnostic", stderr.String())
 	}
 }
 
@@ -527,6 +690,150 @@ exit 2
 				t.Fatalf("architecture page = %q, want unfenced cited markdown", page)
 			}
 		})
+	}
+}
+
+func TestGenerateModelFlagOverridesConfiguredModelAndRecordsMetadata(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeBin := filepath.Join(t.TempDir(), "codex")
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex fake 1.0"; exit 0; fi
+if [ "$1" = "exec" ]; then
+  saw_model=
+  saw_configured=
+  prev=
+  for arg in "$@"; do
+    if [ "$prev" = "-m" ] && [ "$arg" = "override-model" ]; then saw_model=1; fi
+    if [ "$arg" = "configured-model" ]; then saw_configured=1; fi
+    prev=$arg
+  done
+  [ "$saw_model" = "1" ] || { echo "missing override model" >&2; exit 3; }
+  [ -z "$saw_configured" ] || { echo "configured model leaked into argv" >&2; exit 4; }
+  prompt=$(cat)
+  case "$prompt" in *"Do NOT read secrets"*) ;; *) exit 2 ;; esac
+  printf '%b\n' '# Architecture' '' '## Summary' '' 'The entrypoint is \140main.go:1-3\140.'
+  exit 0
+fi
+exit 2
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(fakeBin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init", "--harness", "codex", "--model", "configured-model"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"generate", "--model", "override-model", "--timeout", "7s"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(generate) code = %d, stdout = %q stderr = %q", code, stdout.String(), stderr.String())
+	}
+	dependencies, err := update.LoadDependencies(filepath.Join(dir, ".agentwiki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var architecture update.PageDependency
+	for _, dependency := range dependencies.Pages {
+		if dependency.Page == "architecture.md" {
+			architecture = dependency
+		}
+	}
+	if architecture.Model != "override-model" {
+		t.Fatalf("architecture dependency model = %q, want override-model", architecture.Model)
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, ".agentwiki", "runs", "*", "result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 1 {
+		t.Fatalf("run result matches = %v, want one result", matches)
+	}
+	record, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(record), `"requested_model": "override-model"`) || !strings.Contains(string(record), `"timeout": "7s"`) {
+		t.Fatalf("run record = %s, want requested model and timeout", record)
+	}
+}
+
+func TestUpdateFailsClosedAfterOneRunModelOverrideWithoutPersistentModel(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test User")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "main.go")
+	runGit(t, dir, "commit", "-m", "initial")
+	fakeBin := filepath.Join(t.TempDir(), "codex")
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex fake 1.0"; exit 0; fi
+if [ "$1" = "exec" ]; then
+  printf '%b\n' '# Architecture' '' '## Summary' '' 'The entrypoint is \140main.go:1-3\140.'
+  exit 0
+fi
+exit 2
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(fakeBin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Fatalf("restore wd: %v", err)
+		}
+	})
+
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"init", "--harness", "codex"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(init) code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run(context.Background(), []string{"generate", "--model", "one-run-model"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("Run(generate) code = %d, stdout = %q stderr = %q", code, stdout.String(), stderr.String())
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n\nfunc extra() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code := Run(context.Background(), []string{"update"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("Run(update) code = %d, want 1; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	for _, want := range []string{"one-run model", "one-run-model", "config.yaml"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+		}
 	}
 }
 

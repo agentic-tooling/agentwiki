@@ -24,8 +24,12 @@ const claudeCommand = "claude"
 //
 // Verified live: with these flags `claude` cannot read a file placed in its cwd
 // yet still returns valid page markdown.
-func claudeGenerateArgs() []string {
-	return []string{"-p", "--output-format", "json", "--tools", "", "--strict-mcp-config"}
+func claudeGenerateArgs(model string) []string {
+	args := []string{"-p", "--output-format", "json", "--tools", "", "--strict-mcp-config"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return args
 }
 
 type Claude struct {
@@ -68,7 +72,7 @@ func (h Claude) Detect(ctx context.Context) (Info, error) {
 // index before it is ever written to the wiki (see wiki.validateHarnessMarkdown).
 func (h Claude) Generate(ctx context.Context, req RunRequest) (RunResult, error) {
 	runner := h.runner()
-	args := claudeGenerateArgs()
+	args := claudeGenerateArgs(req.Model)
 	workDir := req.WorkDir
 	if workDir == "" {
 		workDir = req.RepoRoot
@@ -89,11 +93,12 @@ func (h Claude) Generate(ctx context.Context, req RunRequest) (RunResult, error)
 	if err != nil {
 		return run, err
 	}
-	markdown, err := ParseClaudeMarkdown(result.Stdout)
+	markdown, effectiveModel, err := ParseClaudeMarkdown(result.Stdout)
 	if err != nil {
 		return run, err
 	}
 	run.Markdown = markdown
+	run.EffectiveModel = effectiveModel
 	return run, nil
 }
 
@@ -104,26 +109,26 @@ func (h Claude) runner() CommandRunner {
 	return ExecRunner{}
 }
 
-func ParseClaudeMarkdown(stdout string) (string, error) {
+func ParseClaudeMarkdown(stdout string) (string, string, error) {
 	raw := strings.TrimSpace(stdout)
 	if raw == "" {
-		return "", errors.New("empty Claude output")
+		return "", "", errors.New("empty Claude output")
 	}
 	var envelope claudeEnvelope
 	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
-		return "", fmt.Errorf("parse Claude JSON envelope: %w", err)
+		return "", "", fmt.Errorf("parse Claude JSON envelope: %w", err)
 	}
 	if envelope.IsError {
 		if envelope.Result != "" {
-			return "", fmt.Errorf("Claude returned error: %s", envelope.Result)
+			return "", "", fmt.Errorf("Claude returned error: %s", envelope.Result)
 		}
-		return "", errors.New("Claude returned error")
+		return "", "", errors.New("Claude returned error")
 	}
 	markdown := envelope.Markdown()
 	if strings.TrimSpace(markdown) == "" {
-		return "", errors.New("Claude JSON envelope did not contain markdown result")
+		return "", "", errors.New("Claude JSON envelope did not contain markdown result")
 	}
-	return StripMarkdownFence(markdown), nil
+	return StripMarkdownFence(markdown), envelope.Model, nil
 }
 
 type claudeEnvelope struct {
@@ -131,6 +136,7 @@ type claudeEnvelope struct {
 	SubType string          `json:"subtype"`
 	IsError bool            `json:"is_error"`
 	Result  string          `json:"result"`
+	Model   string          `json:"model"`
 	Content []claudeContent `json:"content"`
 	Message *claudeMessage  `json:"message"`
 }
