@@ -31,35 +31,38 @@ func GeneratorVersions() map[string]string {
 	}
 }
 
-func buildPageDependency(idx index.Loaded, page, kind, generator, harnessName, markdown string, inputs []string, inputMaterial any, includeSecretFiles bool) (update.PageDependency, error) {
-	inputHash, err := hashPageInputs(idx, generator, harnessName, inputs, inputMaterial)
+func buildPageDependency(idx index.Loaded, page, kind, generator, harnessName, model, effectiveModel, markdown string, inputs []string, inputMaterial any, includeSecretFiles bool) (update.PageDependency, error) {
+	inputHash, err := hashPageInputs(idx, generator, harnessName, model, inputs, inputMaterial)
 	if err != nil {
 		return update.PageDependency{}, err
 	}
 	dependency := update.PageDependency{
-		Page:        page,
-		Kind:        kind,
-		Generator:   generator,
-		Harness:     harnessName,
-		IndexHash:   idx.State.IndexHash,
-		SourceHead:  sourceHead(idx.Git),
-		IndexInputs: append([]string(nil), inputs...),
-		Files:       dependencyFiles(idx, inputs, includeSecretFiles),
-		Symbols:     dependencySymbols(idx, inputs),
-		Citations:   citationDependencies(page, markdown),
-		InputHash:   inputHash,
-		OutputHash:  update.HashBytes([]byte(markdown)),
+		Page:           page,
+		Kind:           kind,
+		Generator:      generator,
+		Harness:        harnessName,
+		Model:          model,
+		EffectiveModel: effectiveModel,
+		IndexHash:      idx.State.IndexHash,
+		SourceHead:     sourceHead(idx.Git),
+		IndexInputs:    append([]string(nil), inputs...),
+		Files:          dependencyFiles(idx, inputs, includeSecretFiles),
+		Symbols:        dependencySymbols(idx, inputs),
+		Citations:      citationDependencies(page, markdown),
+		InputHash:      inputHash,
+		OutputHash:     update.HashBytes([]byte(markdown)),
 	}
 	return dependency, nil
 }
 
-func hashPageInputs(idx index.Loaded, generator, harnessName string, inputs []string, inputMaterial any) (string, error) {
+func hashPageInputs(idx index.Loaded, generator, harnessName, model string, inputs []string, inputMaterial any) (string, error) {
 	if inputMaterial != nil {
 		return update.HashJSON(struct {
 			Generator string `json:"generator"`
 			Harness   string `json:"harness,omitempty"`
+			Model     string `json:"model,omitempty"`
 			Input     any    `json:"input"`
-		}{Generator: generator, Harness: harnessName, Input: inputMaterial})
+		}{Generator: generator, Harness: harnessName, Model: model, Input: inputMaterial})
 	}
 	sections := make(map[string]any, len(inputs))
 	for _, input := range inputs {
@@ -91,8 +94,9 @@ func hashPageInputs(idx index.Loaded, generator, harnessName string, inputs []st
 	return update.HashJSON(struct {
 		Generator string         `json:"generator"`
 		Harness   string         `json:"harness,omitempty"`
+		Model     string         `json:"model,omitempty"`
 		Sections  map[string]any `json:"sections"`
-	}{Generator: generator, Harness: harnessName, Sections: sections})
+	}{Generator: generator, Harness: harnessName, Model: model, Sections: sections})
 }
 
 func dependencyFiles(idx index.Loaded, inputs []string, includeSecretFiles bool) []string {

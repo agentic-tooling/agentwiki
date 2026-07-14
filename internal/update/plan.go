@@ -47,6 +47,7 @@ type PlanOptions struct {
 	FallbackReason     string
 	CurrentGenerators  map[string]string
 	CurrentHarness     string
+	CurrentModel       string
 	CurrentPageOutputs map[string]string
 }
 
@@ -91,7 +92,7 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 		}
 	} else {
 		for _, dependency := range opts.Dependencies {
-			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentPageOutputs, before, gitHead(opts.Previous.Git))
+			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentModel, opts.CurrentPageOutputs, before, gitHead(opts.Previous.Git))
 			if len(reasons) > 0 {
 				plan.Pages = append(plan.Pages, PagePlan{Page: dependency.Page, Reasons: reasons})
 			}
@@ -213,7 +214,7 @@ func groupRecords[T any](records []T, key func(T) string) map[string][]T {
 	return groups
 }
 
-func pageReasons(dependency PageDependency, changes []Change, generators map[string]string, currentHarness string, outputs map[string]string, currentIndexHash, currentSourceHead string) []Reason {
+func pageReasons(dependency PageDependency, changes []Change, generators map[string]string, currentHarness, currentModel string, outputs map[string]string, currentIndexHash, currentSourceHead string) []Reason {
 	reasons := make(map[string]Reason)
 	add := func(code, input string) {
 		reason := Reason{Code: code, Input: input}
@@ -256,6 +257,13 @@ func pageReasons(dependency PageDependency, changes []Change, generators map[str
 	}
 	if dependency.Kind == "harness" && currentHarness != "" && dependency.Harness != currentHarness {
 		add("harness_changed", currentHarness)
+	}
+	if dependency.Kind == "harness" && dependency.Model != currentModel {
+		input := currentModel
+		if input == "" {
+			input = "(unset)"
+		}
+		add("model_changed", input)
 	}
 	if dependency.IndexHash != currentIndexHash {
 		add("dependency_index_changed", currentIndexHash)

@@ -49,7 +49,7 @@ func TestParseStdoutMarkdownRejectsEmptyOutput(t *testing.T) {
 }
 
 func TestCodexDetectAndGenerate(t *testing.T) {
-	generateCall := "codex " + strings.Join(codexGenerateArgs(), " ")
+	generateCall := "codex " + strings.Join(codexGenerateArgs(""), " ")
 	runner := fakeRunner{results: map[string]CommandResult{
 		"codex --version": {ExitCode: 0, Stdout: "codex-cli 1.2.3\n"},
 		generateCall:      {ExitCode: 0, Stdout: "# Architecture\n\nSee `main.go:1-3`.\n"},
@@ -67,7 +67,7 @@ func TestCodexDetectAndGenerate(t *testing.T) {
 
 func TestOpenCodeDetectAndGenerate(t *testing.T) {
 	const prompt = "index-grounded prompt"
-	generateCall := "opencode " + strings.Join(append(openCodeGenerateArgs(), prompt), " ")
+	generateCall := "opencode " + strings.Join(append(openCodeGenerateArgs(""), prompt), " ")
 	runner := fakeRunner{results: map[string]CommandResult{
 		"opencode --version": {ExitCode: 0, Stdout: "1.0.42\n"},
 		generateCall:         {ExitCode: 0, Stdout: "```md\n# Architecture\n\nSee `main.go:1-3`.\n```\n"},
@@ -105,7 +105,7 @@ func TestOpenCodeRejectsPromptAboveArgLimit(t *testing.T) {
 }
 
 func TestStdoutAdaptersPreserveCommandFailure(t *testing.T) {
-	call := "codex " + strings.Join(codexGenerateArgs(), " ")
+	call := "codex " + strings.Join(codexGenerateArgs(""), " ")
 	runner := fakeRunner{
 		results: map[string]CommandResult{call: {ExitCode: 7, Stderr: "provider failed"}},
 		errs:    map[string]error{call: errors.New("exit status 7")},
@@ -117,6 +117,64 @@ func TestStdoutAdaptersPreserveCommandFailure(t *testing.T) {
 	}
 	if result.ExitCode != 7 || result.Stderr != "provider failed" {
 		t.Fatalf("result = %#v, want captured failure details", result)
+	}
+}
+
+func TestStdoutAdaptersPassModelAsSeparateArg(t *testing.T) {
+	tests := []struct {
+		name       string
+		harness    Harness
+		runner     *fakeRunner
+		command    string
+		wantSuffix []string
+	}{
+		{
+			name:       "codex",
+			command:    "codex",
+			wantSuffix: []string{"-m", "gpt custom", "-"},
+		},
+		{
+			name:       "opencode",
+			command:    "opencode",
+			wantSuffix: []string{"--model", "provider/model custom", "prompt"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := fakeRunner{}
+			var h Harness
+			var call string
+			model := "gpt custom"
+			if tt.name == "codex" {
+				h = Codex{Runner: &runner}
+				call = "codex " + strings.Join(codexGenerateArgs(model), " ")
+			} else {
+				model = "provider/model custom"
+				h = OpenCode{Runner: &runner}
+				call = "opencode " + strings.Join(append(openCodeGenerateArgs(model), "prompt"), " ")
+			}
+			runner.results = map[string]CommandResult{call: {ExitCode: 0, Stdout: "# Architecture\n\nSee `main.go:1-3`.\n"}}
+			_, err := h.Generate(context.Background(), RunRequest{
+				RepoRoot: t.TempDir(),
+				Page:     "architecture.md",
+				Prompt:   "prompt",
+				Model:    model,
+				Timeout:  4 * time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := runner.args[0]
+			suffix := args[len(args)-len(tt.wantSuffix):]
+			for i := range suffix {
+				if suffix[i] != tt.wantSuffix[i] {
+					t.Fatalf("args = %#v, want suffix %#v", args, tt.wantSuffix)
+				}
+			}
+			if runner.timeouts[0] != 4*time.Second {
+				t.Fatalf("timeout = %v, want 4s", runner.timeouts[0])
+			}
+		})
 	}
 }
 

@@ -130,29 +130,58 @@ unavailable.
 
 ## Control the harness model
 
-AgentWiki currently selects the harness but does not have its own `--model`
-flag or model field. It cannot grant access to a model that the selected CLI,
-account, workspace, or provider does not already expose.
+AgentWiki can pass an explicit model string to `claude`, `codex`, or
+`opencode`. Model identifiers are harness-specific opaque strings; AgentWiki
+does not maintain a provider allowlist and cannot grant access to a model that
+the selected CLI, account, workspace, or provider does not already expose.
 
-Model control therefore differs by harness today.
-
-### Claude
-
-The Claude adapter inherits the process environment and does not pass a model
-override. Select Sonnet or Opus for one generation with Claude Code's
-`ANTHROPIC_MODEL` environment variable:
+Persist a default model during initialization:
 
 ```sh
-ANTHROPIC_MODEL=sonnet agentwiki generate --harness claude
-ANTHROPIC_MODEL=opus agentwiki generate --harness claude
+agentwiki init --harness codex --model gpt-5.6-terra
+agentwiki generate
 ```
 
-Claude Code also supports full model IDs. Its aliases resolve to the latest
-model available through the configured Claude provider. See the official
-[Claude Code model configuration](https://code.claude.com/docs/en/model-config)
-for current aliases, model IDs, and account restrictions.
+Override the model for one generation without changing config:
 
-### OpenCode
+```sh
+agentwiki generate --harness codex --model gpt-5.6-sol
+```
+
+Generation precedence is:
+
+1. `agentwiki generate --model MODEL`
+2. `model` in `.agentwiki/config.yaml`
+3. the selected harness CLI's own default
+
+`agentwiki update` deliberately has no `--model` flag. It uses only the
+persisted `model` value so repeated surgical updates stay reproducible. If
+`architecture.md` was generated with a one-run `generate --model` override and
+no persistent model exists, update fails closed and asks you to add that model
+to config instead of silently switching back to the harness default.
+
+Changing the configured model affects only harness-generated pages such as
+`architecture.md`; deterministic pages such as `quickstart.md` and
+`source-map.md` do not drift because of model changes. Model aliases may resolve
+to different concrete models over time inside the harness provider. AgentWiki
+records the requested model in dependency and audit metadata, and records an
+effective model only when a harness exposes that value in machine-readable
+output.
+
+The adapter flags are passed as separate argv elements:
+
+- Claude: `--model MODEL`
+- Codex: `-m MODEL`
+- OpenCode: `--model MODEL`
+
+Do not set a model when the resolved harness is `none`; deterministic generation
+does not use one.
+
+### Harness Notes
+
+Claude Code supports aliases and full model IDs; see the official
+[Claude Code model configuration](https://code.claude.com/docs/en/model-config)
+for current names and account restrictions.
 
 OpenCode reads model selection from its merged configuration. First list the
 models actually available through configured providers:
@@ -161,8 +190,9 @@ models actually available through configured providers:
 opencode models --refresh
 ```
 
-Then set the exact `provider/model` value in the target repository's
-`opencode.json`:
+You can still set the exact `provider/model` value in `opencode.json`, but an
+AgentWiki `--model` or configured `model` takes precedence for the generation
+process it launches:
 
 ```json
 {
@@ -172,11 +202,9 @@ Then set the exact `provider/model` value in the target repository's
 ```
 
 AgentWiki's runtime OpenCode configuration enforces denied permissions and
-disabled sharing but does not override the configured model. See OpenCode's
+disabled sharing. See OpenCode's
 [model selection documentation](https://opencode.ai/docs/models/) for provider
 IDs, model IDs, and variants.
-
-### Codex
 
 Codex supports model selection directly, including:
 
@@ -184,23 +212,40 @@ Codex supports model selection directly, including:
 codex exec -m gpt-5.6-terra "Summarize this repository"
 ```
 
-However, AgentWiki's current Codex adapter uses `--ignore-user-config` to
-keep generation isolated and does not pass `--model`. As a result, changing
-`~/.codex/config.toml` does not select the model for an AgentWiki generation,
-and there is currently no supported AgentWiki command that guarantees
-`gpt-5.6-terra` or another Codex model.
+AgentWiki passes Codex models with `-m`. Changing `~/.codex/config.toml` is not
+required for AgentWiki generations because the adapter runs Codex with
+`--ignore-user-config`. Model availability still depends on the Codex account
+and workspace. See the official
+[Codex model documentation](https://learn.chatgpt.com/docs/models) for current
+availability and selection behavior.
 
-According to OpenAI's current model guidance, `gpt-5.6-sol` is the flagship
-quality model, `gpt-5.6-terra` is the balanced everyday model, and
-`gpt-5.6-luna` is intended for efficient high-volume work. Terra is a reasonable
-evaluation default for wiki generation once AgentWiki has explicit model
-selection. Model availability still depends on the Codex account and workspace.
-See the official [Codex model documentation](https://learn.chatgpt.com/docs/models)
-for current availability and selection behavior.
+## Control Harness Timeouts
 
-First-class AgentWiki model selection remains follow-up work. It should pass
-an explicit model to every harness and record that model in page dependency and
-run metadata so model changes produce explainable update plans.
+AgentWiki applies a per-invocation harness timeout. The default is `5m`, and the
+maximum accepted value is `1h`:
+
+```sh
+agentwiki init --harness codex --timeout 10m
+agentwiki generate --timeout 2m30s
+agentwiki update --timeout 10m
+```
+
+Timeout precedence is:
+
+1. command flag, for `generate` or `update`
+2. `harness_timeout` in `.agentwiki/config.yaml`
+3. the built-in default, `5m`
+
+The timeout uses Go duration syntax such as `30s`, `2m30s`, or `10m`. Empty,
+malformed, zero, negative, and greater-than-`1h` values are rejected before
+harness detection or invocation.
+
+The timeout applies to each harness invocation only. If the first
+`architecture.md` draft fails strict validation, repair is a second invocation
+with the same timeout, so a two-attempt generation can spend up to roughly twice
+the configured timeout in harness execution. Timeout failures are treated as
+process failures and do not trigger repair. Harness detection remains separate
+and keeps its existing short detection timeout.
 
 Preview generation without writing wiki pages:
 
@@ -305,6 +350,7 @@ Initialization creates `.agentwiki/config.yaml`:
 ```yaml
 wiki_dir: ".agentwiki"
 harness: "none"
+harness_timeout: "5m0s"
 no_agent_files: false
 max_file_bytes: 500000
 include:
@@ -323,6 +369,12 @@ agentwiki init --wiki-dir .project-wiki --harness none
 ```
 
 AgentWiki records the custom location so later commands can find it.
+
+When a model is configured, AgentWiki adds a `model` field:
+
+```yaml
+model: "gpt-5.6-terra"
+```
 
 Repositories created before the AgentWiki rename can keep using an existing
 `.personalwiki` directory, including a `.personalwiki/location` pointer to a
@@ -351,8 +403,6 @@ already be part of the repository's committed assistant instructions.
 - `scan --changed-only` is reserved but not implemented.
 - `scan --language` is reserved but not implemented.
 - `agents install --scope user` is not implemented; use project scope.
-- AgentWiki does not yet expose a harness-model flag; see the model-control
-  section for the current per-harness behavior.
 - Symbol extraction is currently focused on Go, TypeScript, and JavaScript.
 - There is no hosted service, web interface, daemon, vector database, direct
   model API integration, or automatic pull-request workflow.

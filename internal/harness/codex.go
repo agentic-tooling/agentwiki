@@ -4,8 +4,8 @@ import "context"
 
 const codexCommand = "codex"
 
-func codexGenerateArgs() []string {
-	return []string{
+func codexGenerateArgs(model string) []string {
+	args := []string{
 		"exec",
 		"--sandbox", "read-only",
 		"--ephemeral",
@@ -13,8 +13,13 @@ func codexGenerateArgs() []string {
 		"--ignore-rules",
 		"--disable", "shell_tool",
 		"--color", "never",
-		"-",
 	}
+	if model != "" {
+		args = append(args, "-m", model)
+	}
+	return append(args,
+		"-",
+	)
 }
 
 type Codex struct {
@@ -41,7 +46,7 @@ func (h Codex) adapter() stdoutAdapter {
 	return stdoutAdapter{
 		name:    h.Name(),
 		command: codexCommand,
-		args:    codexGenerateArgs(),
+		args:    codexGenerateArgs,
 		runner:  h.Runner,
 	}
 }

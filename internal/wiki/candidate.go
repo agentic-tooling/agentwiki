@@ -28,6 +28,7 @@ type candidateOptions struct {
 	Index    index.Loaded
 	Pages    []string
 	Harness  harness.Harness
+	Model    string
 	Timeout  time.Duration
 }
 
@@ -84,7 +85,7 @@ func buildDeterministicCandidate(idx index.Loaded, wikiDir, page string) (PageCa
 	default:
 		return PageCandidate{}, fmt.Errorf("page %s is not deterministic", page)
 	}
-	dependency, err := buildPageDependency(idx, page, "deterministic", generator, "", markdown, inputs, nil, true)
+	dependency, err := buildPageDependency(idx, page, "deterministic", generator, "", "", "", markdown, inputs, nil, true)
 	if err != nil {
 		return PageCandidate{}, err
 	}
@@ -102,13 +103,14 @@ func buildArchitectureCandidate(ctx context.Context, opts candidateOptions) (Pag
 		IndexDir: opts.IndexDir,
 		Page:     ArchitecturePage,
 		Prompt:   prompt,
+		Model:    opts.Model,
 		Timeout:  harness.DefaultTimeout(opts.Timeout),
 	}
 	result, audit, err := runValidatedHarness(ctx, opts.Harness, request, opts.Index)
 	if err != nil {
 		return PageCandidate{}, audit, err
 	}
-	dependency, err := buildPageDependency(opts.Index, ArchitecturePage, "harness", architectureGenerator, opts.Harness.Name(), result.Markdown, architectureInputs, prompt, false)
+	dependency, err := buildPageDependency(opts.Index, ArchitecturePage, "harness", architectureGenerator, opts.Harness.Name(), opts.Model, result.EffectiveModel, result.Markdown, architectureInputs, prompt, false)
 	if err != nil {
 		return PageCandidate{}, audit, err
 	}

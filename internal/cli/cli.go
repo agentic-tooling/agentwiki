@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/agentic-tooling/agentwiki/internal/agentfiles"
 	"github.com/agentic-tooling/agentwiki/internal/config"
@@ -23,12 +25,12 @@ import (
 	"github.com/agentic-tooling/agentwiki/internal/wiki"
 )
 
-const usage = `agentwiki init      [--wiki-dir DIR] [--harness NAME] [--no-agent-files] [--force]
+const usage = `agentwiki init      [--wiki-dir DIR] [--harness NAME] [--model MODEL] [--timeout DURATION] [--no-agent-files] [--force]
 agentwiki scan      [--json] [--changed-only] [--language LANG]
-agentwiki generate  [--harness claude|codex|opencode|none] [--dry-run] [--no-scan]
+agentwiki generate  [--harness claude|codex|opencode|none] [--model MODEL] [--timeout DURATION] [--dry-run] [--no-scan]
 agentwiki verify    [--strict] [--json]
 agentwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
-agentwiki update [--plan] [--json]
+agentwiki update [--plan] [--json] [--timeout DURATION]
 `
 
 const (
@@ -82,6 +84,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	fs.SetOutput(stderr)
 	planOnly := fs.Bool("plan", false, "show the read-only update plan")
 	jsonOut := fs.Bool("json", false, "print machine-readable plan")
+	timeoutValue := fs.String("timeout", "", "per-harness invocation timeout, e.g. 2m30s")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -103,6 +106,12 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintf(stderr, "%s: %v\n", commandName, err)
 		return 1
 	}
+	timeoutSet := flagWasSet(fs, "timeout")
+	resolvedTimeout, err := resolveTimeout(*timeoutValue, timeoutSet, cfg.HarnessTimeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: --timeout %v\n", commandName, err)
+		return 2
+	}
 	baseDir := filepath.Join(root, filepath.FromSlash(cfg.WikiDir))
 	previous, err := index.Load(baseDir)
 	if err != nil {
@@ -121,6 +130,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		Current:           current,
 		CurrentGenerators: wiki.GeneratorVersions(),
 		CurrentHarness:    cfg.Harness,
+		CurrentModel:      cfg.Model,
 	}
 	if dependencyErr == nil {
 		planOptions.Dependencies = dependencies.Pages
@@ -188,6 +198,10 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			fmt.Fprintln(stderr, "update: architecture.md is affected but no harness is configured")
 			return 1
 		}
+		if err := validateUpdateModel(dependencies, dependencyErr == nil, cfg.Model); err != nil {
+			fmt.Fprintf(stderr, "update: %v\n", err)
+			return 1
+		}
 		selectedHarness = generationHarness(selectedHarnessName)
 		if selectedHarness == nil {
 			fmt.Fprintf(stderr, "update: harness %q is not implemented\n", selectedHarnessName)
@@ -200,7 +214,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	result, err := wiki.ApplyUpdate(ctx, wiki.UpdateOptions{
 		Root: root, Config: cfg, Current: current, Plan: updatePlan, Dependencies: dependencies,
-		DependencyValid: dependencyErr == nil, Harness: selectedHarness,
+		DependencyValid: dependencyErr == nil, Harness: selectedHarness, Model: cfg.Model, Timeout: resolvedTimeout,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "update: %v\n", err)
@@ -373,6 +387,8 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	wikiDir := fs.String("wiki-dir", config.DefaultWikiDir, "directory for AgentWiki artifacts")
 	harness := fs.String("harness", "none", "default generation harness")
+	model := fs.String("model", "", "default harness model")
+	timeoutValue := fs.String("timeout", config.DefaultHarnessTimeout.String(), "per-harness invocation timeout, e.g. 2m30s")
 	noAgentFiles := fs.Bool("no-agent-files", false, "skip assistant instruction block management")
 	force := fs.Bool("force", false, "overwrite existing config")
 	if err := fs.Parse(args); err != nil {
@@ -414,10 +430,21 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	cfg := config.Default()
 	cfg.WikiDir = *wikiDir
 	cfg.Harness = *harness
+	cfg.Model = *model
 	cfg.NoAgentFiles = *noAgentFiles
 	if err := validateWikiDir(cfg.WikiDir); err != nil {
 		fmt.Fprintf(stderr, "init: %v\n", err)
 		return 1
+	}
+	timeout, err := config.ParseHarnessTimeout(*timeoutValue)
+	if err != nil {
+		fmt.Fprintf(stderr, "init: --timeout %v\n", err)
+		return 2
+	}
+	cfg.HarnessTimeout = timeout
+	if err := validateModelForHarness(cfg.Harness, cfg.Model); err != nil {
+		fmt.Fprintf(stderr, "init: %v\n", err)
+		return 2
 	}
 
 	if err := config.Init(ctx, root, cfg, config.InitOptions{Force: *force}); err != nil {
@@ -477,6 +504,8 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	harnessName := fs.String("harness", "", "generation harness")
+	model := fs.String("model", "", "one-run harness model")
+	timeoutValue := fs.String("timeout", "", "per-harness invocation timeout, e.g. 2m30s")
 	dryRun := fs.Bool("dry-run", false, "print planned writes without writing")
 	noScan := fs.Bool("no-scan", false, "skip scan before generation")
 	if err := fs.Parse(args); err != nil {
@@ -499,6 +528,21 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	if selectedHarness == "" {
 		selectedHarness = "none"
 	}
+	modelSet := flagWasSet(fs, "model")
+	selectedModel := cfg.Model
+	if modelSet {
+		selectedModel = *model
+	}
+	timeoutSet := flagWasSet(fs, "timeout")
+	resolvedTimeout, err := resolveTimeout(*timeoutValue, timeoutSet, cfg.HarnessTimeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "generate: --timeout %v\n", err)
+		return 2
+	}
+	if err := validateModelForHarness(selectedHarness, selectedModel); err != nil {
+		fmt.Fprintf(stderr, "generate: %v\n", err)
+		return 2
+	}
 	if !*noScan {
 		if _, err := scanner.Run(ctx, scanner.Options{Root: root, Config: cfg}); err != nil {
 			fmt.Fprintf(stderr, "generate: scan: %v\n", err)
@@ -517,7 +561,7 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 				return 1
 			}
 		}
-		result, err = wiki.GenerateHarness(ctx, wiki.HarnessOptions{Root: root, Config: cfg, DryRun: *dryRun, Harness: selected})
+		result, err = wiki.GenerateHarness(ctx, wiki.HarnessOptions{Root: root, Config: cfg, DryRun: *dryRun, Harness: selected, Model: selectedModel, Timeout: resolvedTimeout})
 	default:
 		fmt.Fprintf(stderr, "generate: harness %q is not implemented yet\n", selectedHarness)
 		return 2
@@ -644,6 +688,57 @@ func writeConfigLocation(root, wikiDir string, state configState) error {
 func validateWikiDir(wikiDir string) error {
 	if wikiDir == "" || filepath.IsAbs(wikiDir) || filepath.Clean(wikiDir) != wikiDir || wikiDir == "." || wikiDir == ".." || strings.HasPrefix(wikiDir, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("wiki directory %q must be a clean project-relative path", wikiDir)
+	}
+	return nil
+}
+
+func flagWasSet(fs *flag.FlagSet, name string) bool {
+	found := false
+	fs.Visit(func(item *flag.Flag) {
+		if item.Name == name {
+			found = true
+		}
+	})
+	return found
+}
+
+func resolveTimeout(value string, explicit bool, configured time.Duration) (time.Duration, error) {
+	if explicit {
+		return config.ParseHarnessTimeout(value)
+	}
+	if configured == 0 {
+		return config.DefaultHarnessTimeout, nil
+	}
+	if err := config.ValidateHarnessTimeout(configured); err != nil {
+		return 0, err
+	}
+	return configured, nil
+}
+
+func validateModelForHarness(harnessName, model string) error {
+	if strings.TrimSpace(model) == "" {
+		return nil
+	}
+	if harnessName == "" {
+		harnessName = "none"
+	}
+	if harnessName == "none" {
+		return errors.New("--model requires a claude, codex, or opencode harness; harness none does not use a model")
+	}
+	return nil
+}
+
+func validateUpdateModel(dependencies update.DependencyState, valid bool, currentModel string) error {
+	if !valid {
+		return nil
+	}
+	for _, dependency := range dependencies.Pages {
+		if dependency.Page != wiki.ArchitecturePage || dependency.Kind != "harness" {
+			continue
+		}
+		if dependency.Model != "" && currentModel == "" {
+			return fmt.Errorf("%s was generated with one-run model %q, but no persistent model is configured; add model: %q to config.yaml before running update", wiki.ArchitecturePage, dependency.Model, dependency.Model)
+		}
 	}
 	return nil
 }

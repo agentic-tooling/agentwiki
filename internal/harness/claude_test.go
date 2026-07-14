@@ -32,9 +32,12 @@ func TestExecRunnerTimeoutReturnsContextErrorWithoutHanging(t *testing.T) {
 }
 
 func TestParseClaudeMarkdownResultEnvelope(t *testing.T) {
-	markdown, err := ParseClaudeMarkdown("{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"```markdown\\n# Architecture\\n\\nSee `main.go:1-3`.\\n```\"}")
+	markdown, model, err := ParseClaudeMarkdown("{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"```markdown\\n# Architecture\\n\\nSee `main.go:1-3`.\\n```\",\"model\":\"claude-sonnet\"}")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if model != "claude-sonnet" {
+		t.Fatalf("model = %q, want claude-sonnet", model)
 	}
 	if strings.HasPrefix(markdown, "```") {
 		t.Fatalf("markdown = %q, want fence stripped", markdown)
@@ -45,7 +48,7 @@ func TestParseClaudeMarkdownResultEnvelope(t *testing.T) {
 }
 
 func TestParseClaudeMarkdownContentEnvelope(t *testing.T) {
-	markdown, err := ParseClaudeMarkdown("{\"type\":\"message\",\"content\":[{\"type\":\"text\",\"text\":\"# Architecture\\n\\nSee `main.go:1-3`.\"}]}")
+	markdown, _, err := ParseClaudeMarkdown("{\"type\":\"message\",\"content\":[{\"type\":\"text\",\"text\":\"# Architecture\\n\\nSee `main.go:1-3`.\"}]}")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +58,7 @@ func TestParseClaudeMarkdownContentEnvelope(t *testing.T) {
 }
 
 func TestParseClaudeMarkdownErrorEnvelope(t *testing.T) {
-	_, err := ParseClaudeMarkdown("{\"type\":\"result\",\"is_error\":true,\"result\":\"boom\"}")
+	_, _, err := ParseClaudeMarkdown("{\"type\":\"result\",\"is_error\":true,\"result\":\"boom\"}")
 	if err == nil {
 		t.Fatal("ParseClaudeMarkdown accepted an is_error envelope, want error")
 	}
@@ -65,16 +68,16 @@ func TestParseClaudeMarkdownErrorEnvelope(t *testing.T) {
 }
 
 func TestParseClaudeMarkdownEmptyAndBlank(t *testing.T) {
-	if _, err := ParseClaudeMarkdown(""); err == nil {
+	if _, _, err := ParseClaudeMarkdown(""); err == nil {
 		t.Fatal("ParseClaudeMarkdown accepted empty output, want error")
 	}
-	if _, err := ParseClaudeMarkdown("{\"type\":\"result\",\"result\":\"   \\n  \"}"); err == nil {
+	if _, _, err := ParseClaudeMarkdown("{\"type\":\"result\",\"result\":\"   \\n  \"}"); err == nil {
 		t.Fatal("ParseClaudeMarkdown accepted blank markdown, want error")
 	}
 }
 
 func TestClaudeGenerateUsesRunnerAndParsesEnvelope(t *testing.T) {
-	generateCall := "claude " + strings.Join(claudeGenerateArgs(), " ")
+	generateCall := "claude " + strings.Join(claudeGenerateArgs(""), " ")
 	runner := fakeRunner{
 		results: map[string]CommandResult{
 			"claude --version": {
@@ -140,7 +143,7 @@ func TestClaudeGenerateUsesRunnerAndParsesEnvelope(t *testing.T) {
 // larger than the Linux single-argv cap (MAX_ARG_STRLEN = 128 KB) must be
 // delivered via STDIN, never argv, so exec cannot fail with E2BIG.
 func TestClaudeGenerateDeliversLargePromptViaStdin(t *testing.T) {
-	generateCall := "claude " + strings.Join(claudeGenerateArgs(), " ")
+	generateCall := "claude " + strings.Join(claudeGenerateArgs(""), " ")
 	runner := fakeRunner{
 		results: map[string]CommandResult{
 			generateCall: {
@@ -173,16 +176,52 @@ func TestClaudeGenerateDeliversLargePromptViaStdin(t *testing.T) {
 	}
 }
 
+func TestClaudeGeneratePassesModelAsSeparateArg(t *testing.T) {
+	generateCall := "claude " + strings.Join(claudeGenerateArgs("sonnet latest"), " ")
+	runner := fakeRunner{
+		results: map[string]CommandResult{
+			generateCall: {
+				ExitCode: 0,
+				Stdout:   "{\"type\":\"result\",\"model\":\"claude-sonnet-4\",\"result\":\"# Architecture\\n\\nSee `main.go:1-3`.\"}",
+			},
+		},
+	}
+	claude := Claude{Runner: &runner}
+	result, err := claude.Generate(context.Background(), RunRequest{
+		RepoRoot: t.TempDir(),
+		Page:     "architecture.md",
+		Prompt:   "prompt",
+		Model:    "sonnet latest",
+		Timeout:  3 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := runner.args[0]
+	if got := args[len(args)-2:]; got[0] != "--model" || got[1] != "sonnet latest" {
+		t.Fatalf("args = %#v, want model as separate argv element", args)
+	}
+	if result.EffectiveModel != "claude-sonnet-4" {
+		t.Fatalf("EffectiveModel = %q, want machine-reported model", result.EffectiveModel)
+	}
+	if runner.timeouts[0] != 3*time.Second {
+		t.Fatalf("timeout = %v, want 3s", runner.timeouts[0])
+	}
+}
+
 func TestWriteRunRedactsRawOutputAndAvoidsSameSecondCollision(t *testing.T) {
 	base := t.TempDir()
 	req := RunRequest{IndexDir: filepath.Join(base, "index"), Page: "architecture.md", Prompt: "prompt"}
+	req.Model = "requested-model"
+	req.Timeout = 12 * time.Second
 	result := RunResult{
-		Harness:  "claude",
-		Page:     "architecture.md",
-		Markdown: "# Architecture\n\nSee `main.go:1-3`.",
-		Stdout:   "raw stdout",
-		Stderr:   "raw stderr",
-		Raw:      "raw json",
+		Harness:        "claude",
+		Page:           "architecture.md",
+		Markdown:       "# Architecture\n\nSee `main.go:1-3`.",
+		Stdout:         "raw stdout",
+		Stderr:         "raw stderr",
+		Raw:            "raw json",
+		EffectiveModel: "machine-reported-model",
 	}
 	started := time.Date(2026, 7, 10, 12, 0, 0, 1, time.UTC)
 	first, err := WriteRun(base, req, result, nil, started)
@@ -206,23 +245,30 @@ func TestWriteRunRedactsRawOutputAndAvoidsSameSecondCollision(t *testing.T) {
 	if !strings.Contains(string(record), `"stdout_bytes": 10`) || !strings.Contains(string(record), "# Architecture") {
 		t.Fatalf("result record = %q, want byte counts and success markdown", record)
 	}
+	for _, want := range []string{`"requested_model": "requested-model"`, `"effective_model": "machine-reported-model"`, `"timeout": "12s"`} {
+		if !strings.Contains(string(record), want) {
+			t.Fatalf("result record = %q, want %s", record, want)
+		}
+	}
 }
 
 type fakeRunner struct {
-	results map[string]CommandResult
-	calls   []string
-	stdins  []string
-	args    [][]string
-	envs    [][]string
-	errs    map[string]error
+	results  map[string]CommandResult
+	calls    []string
+	stdins   []string
+	args     [][]string
+	envs     [][]string
+	errs     map[string]error
+	timeouts []time.Duration
 }
 
-func (r *fakeRunner) Run(_ context.Context, _ string, name string, args, env []string, stdin string, _ time.Duration) (CommandResult, error) {
+func (r *fakeRunner) Run(_ context.Context, _ string, name string, args, env []string, stdin string, timeout time.Duration) (CommandResult, error) {
 	call := name + " " + strings.Join(args, " ")
 	r.calls = append(r.calls, call)
 	r.stdins = append(r.stdins, stdin)
 	r.args = append(r.args, append([]string(nil), args...))
 	r.envs = append(r.envs, append([]string(nil), env...))
+	r.timeouts = append(r.timeouts, timeout)
 	result, ok := r.results[call]
 	if !ok {
 		return CommandResult{ExitCode: 127}, errors.New("unexpected command: " + call)

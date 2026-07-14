@@ -33,18 +33,20 @@ type SymbolDependency struct {
 }
 
 type PageDependency struct {
-	Page        string               `json:"page"`
-	Kind        string               `json:"kind"`
-	Generator   string               `json:"generator"`
-	Harness     string               `json:"harness,omitempty"`
-	IndexHash   string               `json:"index_hash"`
-	SourceHead  string               `json:"source_head,omitempty"`
-	IndexInputs []string             `json:"index_inputs"`
-	Files       []string             `json:"files,omitempty"`
-	Symbols     []SymbolDependency   `json:"symbols,omitempty"`
-	Citations   []CitationDependency `json:"citations,omitempty"`
-	InputHash   string               `json:"input_hash"`
-	OutputHash  string               `json:"output_hash"`
+	Page           string               `json:"page"`
+	Kind           string               `json:"kind"`
+	Generator      string               `json:"generator"`
+	Harness        string               `json:"harness,omitempty"`
+	Model          string               `json:"model,omitempty"`
+	EffectiveModel string               `json:"effective_model,omitempty"`
+	IndexHash      string               `json:"index_hash"`
+	SourceHead     string               `json:"source_head,omitempty"`
+	IndexInputs    []string             `json:"index_inputs"`
+	Files          []string             `json:"files,omitempty"`
+	Symbols        []SymbolDependency   `json:"symbols,omitempty"`
+	Citations      []CitationDependency `json:"citations,omitempty"`
+	InputHash      string               `json:"input_hash"`
+	OutputHash     string               `json:"output_hash"`
 }
 
 type DependencyState struct {

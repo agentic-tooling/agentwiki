@@ -141,6 +141,55 @@ func TestBuildPlanIgnoresUnrelatedFileAndDetectsHarnessToNoneDrift(t *testing.T)
 	}
 }
 
+func TestBuildPlanModelChangesAffectOnlyHarnessPages(t *testing.T) {
+	snapshot := index.Snapshot{Files: []index.FileRecord{{Path: "main.go", Hash: "same"}}}
+	previous := loadedIndex(t, snapshot)
+	architecture := validPage("architecture.md")
+	architecture.Kind = "harness"
+	architecture.Harness = "codex"
+	architecture.Model = "old-model"
+	architecture.IndexHash = previous.State.IndexHash
+	quickstart := validPage("quickstart.md")
+	quickstart.Kind = "deterministic"
+	quickstart.IndexHash = previous.State.IndexHash
+
+	plan, err := BuildPlan(PlanOptions{
+		Previous:       previous,
+		Current:        snapshot,
+		Dependencies:   []PageDependency{architecture, quickstart},
+		CurrentHarness: "codex",
+		CurrentModel:   "new-model",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Reason{{Code: "model_changed", Input: "new-model"}}
+	if len(plan.Pages) != 1 || plan.Pages[0].Page != "architecture.md" || !reflect.DeepEqual(plan.Pages[0].Reasons, want) {
+		t.Fatalf("plan pages = %#v, want only architecture model_changed", plan.Pages)
+	}
+}
+
+func TestBuildPlanReportsUnsetCurrentModel(t *testing.T) {
+	snapshot := index.Snapshot{Files: []index.FileRecord{{Path: "main.go", Hash: "same"}}}
+	previous := loadedIndex(t, snapshot)
+	dependency := validPage("architecture.md")
+	dependency.Kind = "harness"
+	dependency.Harness = "codex"
+	dependency.Model = "one-run-model"
+	dependency.IndexHash = previous.State.IndexHash
+
+	plan, err := BuildPlan(PlanOptions{
+		Previous: previous, Current: snapshot, Dependencies: []PageDependency{dependency}, CurrentHarness: "codex",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Reason{{Code: "model_changed", Input: "(unset)"}}
+	if len(plan.Pages) != 1 || !reflect.DeepEqual(plan.Pages[0].Reasons, want) {
+		t.Fatalf("plan pages = %#v, want unset model_changed", plan.Pages)
+	}
+}
+
 func TestBuildPlanReportsAlreadyCurrentAndRejectsStaleIndexState(t *testing.T) {
 	snapshot := index.Snapshot{Files: []index.FileRecord{{Path: "main.go", Hash: "same"}}}
 	previous := loadedIndex(t, snapshot)

@@ -254,13 +254,21 @@ func TestApplyUpdateRepairsInvalidHarnessDraftBeforeCommit(t *testing.T) {
 	}}
 
 	result, err := ApplyUpdate(context.Background(), UpdateOptions{
-		Root: root, Config: cfg, Current: current, Plan: plan, Dependencies: dependencies, DependencyValid: true, Harness: fake,
+		Root: root, Config: cfg, Current: current, Plan: plan, Dependencies: dependencies, DependencyValid: true, Harness: fake, Model: "update-model", Timeout: 13 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fake.calls != 2 {
 		t.Fatalf("harness calls = %d, want update initial plus repair", fake.calls)
+	}
+	for i := 0; i < 2; i++ {
+		if fake.models[i] != "update-model" {
+			t.Fatalf("models = %#v, want update-model for both update attempts", fake.models)
+		}
+		if fake.timeouts[i] != 13*time.Second {
+			t.Fatalf("timeouts = %#v, want 13s for both update attempts", fake.timeouts)
+		}
 	}
 	if !containsString(result.ChangedPages, ArchitecturePage) {
 		t.Fatalf("changed pages = %v, want architecture", result.ChangedPages)

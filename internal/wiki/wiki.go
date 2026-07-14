@@ -38,11 +38,11 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 	if opts.DryRun {
 		return GenerateResult{Pages: names}, nil
 	}
-	quickstart, err := buildPageDependency(idx, "quickstart.md", "deterministic", quickstartGenerator, "", pages["quickstart.md"], quickstartInputs, nil, true)
+	quickstart, err := buildPageDependency(idx, "quickstart.md", "deterministic", quickstartGenerator, "", "", "", pages["quickstart.md"], quickstartInputs, nil, true)
 	if err != nil {
 		return GenerateResult{}, err
 	}
-	sourceMap, err := buildPageDependency(idx, "source-map.md", "deterministic", sourceMapGenerator, "", pages["source-map.md"], sourceMapInputs, nil, true)
+	sourceMap, err := buildPageDependency(idx, "source-map.md", "deterministic", sourceMapGenerator, "", "", "", pages["source-map.md"], sourceMapInputs, nil, true)
 	if err != nil {
 		return GenerateResult{}, err
 	}

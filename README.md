@@ -23,6 +23,17 @@ future Codex sessions use the wiki before broad source exploration. The harness
 and instruction target can be different. `verify --strict` confirms that every
 generated citation resolves against the index.
 
+Harness runs can pin a model and timeout:
+
+```
+agentwiki init --harness codex --model gpt-5.6-terra --timeout 10m
+agentwiki generate --model gpt-5.6-sol --timeout 2m30s
+```
+
+The `generate --model` value is one-run only; `update` uses the persisted model
+from config. Harness timeouts are per invocation, so a validation repair gets
+the same timeout as a second attempt.
+
 `quickstart.md` and `source-map.md` are deterministic. `architecture.md` is the
 only harness-generated page, so one harness invocation is normal; two audit
 records can indicate an initial draft plus one verifier-guided repair.

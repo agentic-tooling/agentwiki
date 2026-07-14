@@ -29,6 +29,7 @@ type HarnessOptions struct {
 	Config  config.Config
 	DryRun  bool
 	Harness harness.Harness
+	Model   string
 	Timeout time.Duration
 }
 
@@ -61,6 +62,7 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 		IndexDir: filepath.Join(baseDir, "index"),
 		Page:     ArchitecturePage,
 		Prompt:   prompt,
+		Model:    opts.Model,
 		Timeout:  harness.DefaultTimeout(opts.Timeout),
 	}
 	result, audit, runErr := runValidatedHarness(ctx, opts.Harness, req, idx)
@@ -77,7 +79,7 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 	// flagged by verify — the post-`verify` step is redundant defense, not the
 	// gate. On any validation failure the page is not written; only the (redacted)
 	// run record is persisted.
-	dependency, err := buildPageDependency(idx, ArchitecturePage, "harness", architectureGenerator, opts.Harness.Name(), result.Markdown, architectureInputs, prompt, false)
+	dependency, err := buildPageDependency(idx, ArchitecturePage, "harness", architectureGenerator, opts.Harness.Name(), opts.Model, result.EffectiveModel, result.Markdown, architectureInputs, prompt, false)
 	if err != nil {
 		if _, writeErr := writeHarnessAudit(baseDir, audit, err); writeErr != nil {
 			return GenerateResult{}, writeErr
