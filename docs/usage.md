@@ -42,7 +42,7 @@ artifacts are easy to inspect and remove:
 ```sh
 cd /path/to/project
 personalwiki init --harness none
-personalwiki generate --harness none
+personalwiki generate
 personalwiki agents install --target codex
 personalwiki verify --strict
 ```
@@ -73,6 +73,10 @@ personalwiki init --harness codex
 personalwiki generate
 ```
 
+`init --harness codex` persists `codex` as the default in
+`.personalwiki/config.yaml`. Later `generate` and `update` commands read that
+configuration, so you do not need to repeat `--harness codex` on each run.
+
 The supported harness names are `claude`, `codex`, and `opencode`:
 
 ```sh
@@ -87,11 +91,13 @@ Markdown against that index, and writes the page itself. A successful harness
 run adds `.personalwiki/wiki/architecture.md` and records audit information
 under `.personalwiki/runs/`.
 
-The command-line `--harness` flag overrides the configured harness for that one
-generation. For future `personalwiki update` runs, set `harness` in
-`.personalwiki/config.yaml` to the harness that should maintain
-`architecture.md`. An update that affects that page fails closed when the
-configured harness is `none` or unavailable.
+The command-line `generate --harness NAME` flag overrides the configured harness
+for that generation only; it does not change `.personalwiki/config.yaml`.
+`personalwiki update` always uses the persisted `harness` value when an affected
+`architecture.md` must be regenerated. Change that configuration value when you
+want future generations and updates to use a different default. An update that
+affects `architecture.md` fails closed when the configured harness is `none` or
+unavailable.
 
 ## Control the harness model
 
@@ -216,8 +222,9 @@ personalwiki update
 ```
 
 The updater stages the proposed index and page replacements, regenerates only
-affected pages, verifies the complete staged wiki, and then commits the new
-artifacts. It preserves byte-identical pages and writes nothing when the wiki is
+affected pages, verifies the complete staged wiki, and then atomically writes
+the new artifacts to the configured wiki directory. It does not create a Git
+commit. It preserves byte-identical pages and writes nothing when the wiki is
 already current.
 
 Use JSON output in scripts:
