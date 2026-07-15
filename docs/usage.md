@@ -34,6 +34,9 @@ agentwiki --help
 Cross-compilation requires a matching cross C toolchain. A pure `GOOS`/`GOARCH`
 build is not sufficient because the parser dependencies use CGO.
 
+For local build, install, Just, and versioning details, see
+[Development](development.md).
+
 ## Generate a wiki for future agent sessions
 
 Start with a clean repository or a disposable branch so that the generated
@@ -119,6 +122,9 @@ passes it a constrained prompt built from the index, validates the returned
 Markdown against that index, and writes the page itself. A successful harness
 run adds `.agentwiki/wiki/architecture.md` and records audit information
 under `.agentwiki/runs/`.
+
+For safe inspection of harness audit records and live smoke tests, see
+[Harness Troubleshooting](harness-troubleshooting.md).
 
 The command-line `generate --harness NAME` flag overrides the configured harness
 for that generation only; it does not change `.agentwiki/config.yaml`.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentic-tooling/agentwiki/internal/agentfiles"
+	"github.com/agentic-tooling/agentwiki/internal/buildinfo"
 	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/harness"
 	"github.com/agentic-tooling/agentwiki/internal/index"
@@ -31,6 +32,7 @@ agentwiki generate  [--harness claude|codex|opencode|none] [--model MODEL] [--ti
 agentwiki verify    [--strict] [--json]
 agentwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
 agentwiki update [--plan] [--json] [--timeout DURATION]
+agentwiki version
 `
 
 const (
@@ -58,6 +60,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch args[0] {
+	case "--version", "version":
+		fmt.Fprint(stdout, buildinfo.Resolve().String())
+		return 0
 	case "init":
 		return runInit(ctx, args[1:], stdout, stderr)
 	case "scan":
