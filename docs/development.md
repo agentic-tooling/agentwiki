@@ -37,6 +37,8 @@ Run `just --list` to see the available recipes.
 | --- | --- |
 | `just` or `just list` | Show recipes. |
 | `just build` | Build `dist/agentwiki`. |
+| `just container-build` | Build the local `agentwiki:dev` container image. |
+| `just container-smoke` | Smoke-test the local container image. |
 | `just install` | Compile and install with `go install`. |
 | `just test` | Run `CGO_ENABLED=1 go test -count=1 ./...`. |
 | `just vet` | Run `go vet ./...`. |
@@ -50,6 +52,9 @@ variables still behave as they do for raw Go commands.
 
 The `run` recipe requests Go VCS build info so `just run --version` shows the
 same local development metadata expected from installed source builds.
+
+For container build/run details, non-root bind-mount guidance, and smoke-test
+behavior, see [Container Runtime](container.md).
 
 ## Versioning
 

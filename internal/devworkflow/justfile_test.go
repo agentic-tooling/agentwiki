@@ -14,13 +14,15 @@ func TestJustfileDeclaresContributorRecipes(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(content)
-	for _, recipe := range []string{"default:", "list:", "build:", "install:", "test:", "vet:", "fmt-check:", "run *args:", "check:"} {
+	for _, recipe := range []string{"default:", "list:", "build:", "container-build image=", "container-smoke image=", "install:", "test:", "vet:", "fmt-check:", "run *args:", "check:"} {
 		if !strings.Contains(text, recipe) {
 			t.Fatalf("Justfile missing recipe %q:\n%s", recipe, text)
 		}
 	}
 	for _, command := range []string{
 		"CGO_ENABLED=1 go build -o dist/agentwiki ./cmd/agentwiki",
+		"docker build -t \"$1\" .",
+		"scripts/container-smoke.sh \"$1\"",
 		"CGO_ENABLED=1 go install ./cmd/agentwiki",
 		"CGO_ENABLED=1 go test -count=1 ./...",
 		"go vet ./...",
@@ -114,7 +116,7 @@ func TestJustfileListWhenJustIsAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("just --list failed: %v\n%s", err, output)
 	}
-	for _, recipe := range []string{"build", "install", "test", "vet", "fmt-check", "run", "check"} {
+	for _, recipe := range []string{"build", "container-build", "container-smoke", "install", "test", "vet", "fmt-check", "run", "check"} {
 		if !strings.Contains(string(output), recipe) {
 			t.Fatalf("just --list output missing %q:\n%s", recipe, output)
 		}

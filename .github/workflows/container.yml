@@ -1,0 +1,47 @@
+name: Container
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - Justfile
+      - go.mod
+      - go.sum
+      - cmd/**
+      - internal/**
+      - scripts/container-smoke.sh
+      - docs/container.md
+      - .github/workflows/container.yml
+  push:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - Justfile
+      - go.mod
+      - go.sum
+      - cmd/**
+      - internal/**
+      - scripts/container-smoke.sh
+      - docs/container.md
+      - .github/workflows/container.yml
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Build container
+        run: |
+          docker build \
+            --build-arg VERSION=dev \
+            --build-arg REVISION="$GITHUB_SHA" \
+            --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t agentwiki:ci .
+      - name: Smoke test
+        run: scripts/container-smoke.sh agentwiki:ci

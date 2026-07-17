@@ -19,6 +19,12 @@ build:
     mkdir -p dist
     CGO_ENABLED=1 go build -o dist/agentwiki ./cmd/agentwiki
 
+container-build image="agentwiki:dev":
+    docker build -t "$1" .
+
+container-smoke image="agentwiki:dev":
+    scripts/container-smoke.sh "$1"
+
 install:
     CGO_ENABLED=1 go install ./cmd/agentwiki
 
