@@ -24,6 +24,8 @@ from the wiki and index before broad source exploration.
   harnesses, updates, verification, and configuration.
 - [Development](docs/development.md) - local builds, Just recipes, versioning,
   and release build notes.
+- [Container Runtime](docs/container.md) - local Docker builds, bind mounts,
+  non-root execution, and smoke testing.
 - [Harness Troubleshooting](docs/harness-troubleshooting.md) - safe audit
   inspection and live harness smoke tests.
 
