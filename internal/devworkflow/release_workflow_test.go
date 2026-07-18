@@ -160,6 +160,9 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		"uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0",
 		"persist-credentials: false",
 		"fetch-depth: 0",
+		"GH_TOKEN: ${{ github.token }}",
+		"release_remote=\"https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git\"",
+		"git fetch --force --tags \"$release_remote\" '+refs/tags/*:refs/tags/*'",
 		"tag=\"v0.0.1\"",
 		"git log --format=%s --no-merges \"$latest..HEAD\" | go run ./scripts/release-policy next-version --latest \"$latest\"",
 		"release_needed=false",
@@ -169,7 +172,7 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		"revision=\"$(git rev-parse \"$tag^{}\")\"",
 		"source_ref=\"$tag\"",
 		"event_revision=\"$(git rev-parse \"$EVENT_SHA^{}\")\"",
-		"git ls-remote --exit-code --tags origin \"refs/tags/$RELEASE_TAG\"",
+		"git ls-remote --exit-code --tags \"$release_remote\" \"refs/tags/$RELEASE_TAG\"",
 		"git tag -a \"$RELEASE_TAG\" \"$RELEASE_REVISION\" -m \"Release $RELEASE_TAG\"",
 		"git push \"https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git\" \"refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG\"",
 		"test -z \"$(gofmt -l ./cmd ./internal ./scripts)\"",
@@ -214,6 +217,11 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		"docker/setup-buildx-action@v4",
 		"docker/build-push-action@v7",
 		"persist-credentials: true",
+		"git fetch --force --tags origin '+refs/tags/*:refs/tags/*'",
+		"git fetch --force --tags origin",
+		"git remote set-url",
+		"credential.helper",
+		"insteadOf",
 		"permissions: write-all",
 		"permissions: read-all",
 		"id-token: write",
@@ -241,6 +249,12 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	dispatchBlock := text[dispatchBlockStart:tagBlockStart]
 	if strings.Contains(dispatchBlock, "EVENT_SHA") || strings.Contains(dispatchBlock, "event_revision") {
 		t.Fatalf("workflow_dispatch backfill must not depend on event SHA:\n%s", dispatchBlock)
+	}
+	if got := strings.Count(text, `git fetch --force --tags "$release_remote" '+refs/tags/*:refs/tags/*'`); got != 2 {
+		t.Fatalf("release workflow authenticated tag fetch count = %d, want 2:\n%s", got, text)
+	}
+	if got := strings.Count(text, `release_remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"`); got != 2 {
+		t.Fatalf("release workflow authenticated remote setup count = %d, want 2:\n%s", got, text)
 	}
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)

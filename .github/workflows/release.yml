@@ -58,9 +58,11 @@ jobs:
           DISPATCH_TAG: ${{ inputs.tag }}
           DISPATCH_PUBLISH_GITHUB_RELEASE: ${{ inputs.publish_github_release }}
           DISPATCH_PUBLISH_CONTAINER: ${{ inputs.publish_container }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --force --tags origin '+refs/tags/*:refs/tags/*'
+          release_remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --force --tags "$release_remote" '+refs/tags/*:refs/tags/*'
           release_needed=true
           create_tag=false
           publish_github_release=true
@@ -171,15 +173,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --force --tags origin '+refs/tags/*:refs/tags/*'
-          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+          release_remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --force --tags "$release_remote" '+refs/tags/*:refs/tags/*'
+          if git ls-remote --exit-code --tags "$release_remote" "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
             echo "remote tag $RELEASE_TAG already exists; refusing to overwrite" >&2
             exit 1
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$RELEASE_TAG" "$RELEASE_REVISION" -m "Release $RELEASE_TAG"
-          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+          if git ls-remote --exit-code --tags "$release_remote" "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
             echo "remote tag $RELEASE_TAG appeared before push; refusing to overwrite" >&2
             exit 1
           fi
