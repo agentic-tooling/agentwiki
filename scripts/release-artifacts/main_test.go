@@ -141,6 +141,56 @@ func TestRunPackageChecksumsAndVerify(t *testing.T) {
 	}
 }
 
+func TestRunVerifyAssets(t *testing.T) {
+	dir := t.TempDir()
+	for _, target := range releaseartifact.Targets() {
+		name, err := releaseartifact.ArchiveName("v0.0.1", target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, releaseartifact.InstallerFileName), []byte("installer\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := releaseartifact.ReleaseAssetPaths(dir, filepath.Join(dir, releaseartifact.InstallerFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := releaseartifact.ChecksumManifest(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checksums := filepath.Join(dir, releaseartifact.ChecksumFileName)
+	if err := os.WriteFile(checksums, manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"verify-assets", "--version", "v0.0.1", "--dir", dir, "--checksums", checksums}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("run(verify-assets) exit = %d, stderr = %q", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "verified assets" {
+		t.Fatalf("stdout = %q, want verified assets", stdout.String())
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "extra.txt"), []byte("extra\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"verify-assets", "--version", "v0.0.1", "--dir", dir, "--checksums", checksums}, &stdout, &stderr)
+	if code != exitError {
+		t.Fatalf("run(verify-assets with extra) exit = %d, want %d", code, exitError)
+	}
+	if !strings.Contains(stderr.String(), "unexpected file") {
+		t.Fatalf("stderr = %q, want unexpected file", stderr.String())
+	}
+}
+
 type cliFixture struct {
 	binary  string
 	license string

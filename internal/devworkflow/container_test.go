@@ -32,6 +32,8 @@ func TestDockerfileContract(t *testing.T) {
 		"org.opencontainers.image.version=\"${VERSION}\"",
 		"org.opencontainers.image.revision=\"${REVISION}\"",
 		"org.opencontainers.image.created=\"${BUILD_DATE}\"",
+		"org.opencontainers.image.source=\"https://github.com/agentic-tooling/agentwiki\"",
+		"org.opencontainers.image.licenses=\"MIT\"",
 		"apt-get install -y --no-install-recommends ca-certificates git",
 		"rm -rf /var/lib/apt/lists/*",
 		"WORKDIR /workspace",

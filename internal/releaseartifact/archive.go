@@ -118,6 +118,69 @@ func VerifyChecksumManifest(manifest []byte, dir string) error {
 	return nil
 }
 
+func ExpectedReleaseAssetNames(versionTag string) ([]string, error) {
+	names := make([]string, 0, len(Targets())+2)
+	for _, target := range Targets() {
+		name, err := ArchiveName(versionTag, target)
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	names = append(names, InstallerFileName, ChecksumFileName)
+	sort.Strings(names)
+	return names, nil
+}
+
+func VerifyReleaseAssetSet(dir, versionTag, checksumsPath string) error {
+	expected, err := ExpectedReleaseAssetNames(versionTag)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var got []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return fmt.Errorf("release asset directory contains unexpected directory %q", entry.Name())
+		}
+		name := entry.Name()
+		if !safeReleaseAssetName(name) {
+			return fmt.Errorf("release asset directory contains unexpected file %q", name)
+		}
+		got = append(got, name)
+	}
+	sort.Strings(got)
+	if strings.Join(got, "\n") != strings.Join(expected, "\n") {
+		return fmt.Errorf("release asset set mismatch: got [%s], want [%s]", strings.Join(got, ", "), strings.Join(expected, ", "))
+	}
+	manifest, err := os.ReadFile(checksumsPath)
+	if err != nil {
+		return fmt.Errorf("read checksum manifest: %w", err)
+	}
+	records, err := parseChecksumManifest(manifest)
+	if err != nil {
+		return err
+	}
+	wantManifestNames := make([]string, 0, len(expected)-1)
+	for _, name := range expected {
+		if name != ChecksumFileName {
+			wantManifestNames = append(wantManifestNames, name)
+		}
+	}
+	var gotManifestNames []string
+	for _, record := range records {
+		gotManifestNames = append(gotManifestNames, record.Name)
+	}
+	sort.Strings(gotManifestNames)
+	if strings.Join(gotManifestNames, "\n") != strings.Join(wantManifestNames, "\n") {
+		return fmt.Errorf("checksum manifest asset set mismatch: got [%s], want [%s]", strings.Join(gotManifestNames, ", "), strings.Join(wantManifestNames, ", "))
+	}
+	return VerifyChecksumManifest(manifest, dir)
+}
+
 func ReleaseAssetPaths(dir string, installerPath string) ([]string, error) {
 	paths, err := FindArchives(dir)
 	if err != nil {

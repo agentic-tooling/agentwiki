@@ -213,10 +213,93 @@ func TestReleaseAssetPaths_StrictArchivesPlusInstaller(t *testing.T) {
 	}
 }
 
+func TestVerifyReleaseAssetSet_RequiresExactAssetsAndChecksums(t *testing.T) {
+	dir := t.TempDir()
+	createExpectedReleaseAssets(t, dir, "v0.0.1")
+	manifest, err := ChecksumManifest(pathsForManifest(t, dir, "v0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checksums := filepath.Join(dir, ChecksumFileName)
+	if err := os.WriteFile(checksums, manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyReleaseAssetSet(dir, "v0.0.1", checksums); err != nil {
+		t.Fatalf("VerifyReleaseAssetSet() error = %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(dir, "agentwiki-v0.0.1-linux-arm64.tar.gz")); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyReleaseAssetSet(dir, "v0.0.1", checksums); err == nil {
+		t.Fatalf("VerifyReleaseAssetSet succeeded with missing archive")
+	}
+}
+
+func TestVerifyReleaseAssetSet_RejectsExtraAssetsAndManifestMismatch(t *testing.T) {
+	dir := t.TempDir()
+	createExpectedReleaseAssets(t, dir, "v0.0.1")
+	manifest, err := ChecksumManifest(pathsForManifest(t, dir, "v0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checksums := filepath.Join(dir, ChecksumFileName)
+	if err := os.WriteFile(checksums, manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "extra.txt"), []byte("extra\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyReleaseAssetSet(dir, "v0.0.1", checksums); err == nil {
+		t.Fatalf("VerifyReleaseAssetSet accepted extra file")
+	}
+
+	if err := os.Remove(filepath.Join(dir, "extra.txt")); err != nil {
+		t.Fatal(err)
+	}
+	manifest = []byte(strings.Replace(string(manifest), "  install.sh\n", "\n", 1))
+	if err := os.WriteFile(checksums, manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyReleaseAssetSet(dir, "v0.0.1", checksums); err == nil {
+		t.Fatalf("VerifyReleaseAssetSet accepted manifest missing install.sh")
+	}
+}
+
 type packageFixture struct {
 	binary  string
 	license string
 	install string
+}
+
+func createExpectedReleaseAssets(t *testing.T, dir, versionTag string) {
+	t.Helper()
+	for _, target := range Targets() {
+		name, err := ArchiveName(versionTag, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, InstallerFileName), []byte("installer\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pathsForManifest(t *testing.T, dir, versionTag string) []string {
+	t.Helper()
+	var paths []string
+	for _, target := range Targets() {
+		name, err := ArchiveName(versionTag, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, filepath.Join(dir, name))
+	}
+	paths = append(paths, filepath.Join(dir, InstallerFileName))
+	return paths
 }
 
 type archiveEntryInfo struct {

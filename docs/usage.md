@@ -17,6 +17,9 @@ AgentWiki must be run from inside a Git repository.
 
 ## Install from source
 
+For published releases, use the verified Linux/macOS installer or manual
+Windows archive flow described in [Releases](releases.md).
+
 Clone this repository, then install the command into your Go binary directory:
 
 ```sh

@@ -45,6 +45,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runChecksums(args[1:], stdout, stderr)
 	case "verify-checksums":
 		return runVerifyChecksums(args[1:], stdout, stderr)
+	case "verify-assets":
+		return runVerifyAssets(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		printUsage(stderr)
@@ -233,6 +235,27 @@ func runVerifyChecksums(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+func runVerifyAssets(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("verify-assets", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	version := flags.String("version", "", "strict release tag vX.Y.Z")
+	dir := flags.String("dir", "dist", "directory containing release assets")
+	manifestPath := flags.String("checksums", filepath.Join("dist", releaseartifact.ChecksumFileName), "checksum manifest path")
+	if err := flags.Parse(args); err != nil {
+		return exitUsage
+	}
+	if flags.NArg() != 0 || *version == "" {
+		fmt.Fprintln(stderr, "usage: release-artifacts verify-assets --version vX.Y.Z [--dir DIR] [--checksums SHA256SUMS]")
+		return exitUsage
+	}
+	if err := releaseartifact.VerifyReleaseAssetSet(*dir, *version, *manifestPath); err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return exitError
+	}
+	fmt.Fprintln(stdout, "verified assets")
+	return exitOK
+}
+
 func parseSourceTime(value string) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -262,4 +285,5 @@ func printUsage(stderr io.Writer) {
 	fmt.Fprintln(stderr, "       release-artifacts package --version vX.Y.Z --target os-arch --binary PATH --source-date RFC3339 [--out DIR]")
 	fmt.Fprintln(stderr, "       release-artifacts checksums [--dir DIR] [--installer install.sh] [--out SHA256SUMS]")
 	fmt.Fprintln(stderr, "       release-artifacts verify-checksums [--dir DIR] [--checksums SHA256SUMS]")
+	fmt.Fprintln(stderr, "       release-artifacts verify-assets --version vX.Y.Z [--dir DIR] [--checksums SHA256SUMS]")
 }

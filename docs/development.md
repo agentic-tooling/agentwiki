@@ -27,7 +27,8 @@ CGO_ENABLED=1 go install ./cmd/agentwiki
 ```
 
 The first public release will be tag `v0.0.1`. Do not create that tag from a
-normal development workflow.
+normal development workflow. Release automation and recovery are covered in
+[Releases](releases.md).
 
 ## Just Recipes
 
@@ -101,3 +102,6 @@ CGO_ENABLED=1 go build \
 
 Local contributor builds should not set these release linker flags. That keeps
 local binaries from masquerading as release builds.
+
+For native release artifacts, checksums, installer behavior, and publication
+workflow details, see [Releases](releases.md).
