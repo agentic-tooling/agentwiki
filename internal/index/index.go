@@ -33,14 +33,22 @@ type FileRecord struct {
 	// Lines is the 1-based inclusive line count of the file as captured at scan
 	// time, computed in the same streaming pass that hashes the file. It is the
 	// authoritative bound for verifying citation line ranges without re-reading
-	// source. Only set for hashed files (non-secret, within MaxFileBytes);
-	// secret_like, too-large, and otherwise-unhashed files have Lines == 0
-	// (unknown). Semantics: count('\n') + 1 when the file is non-empty and does
-	// not end in a newline; an empty file is 0.
+	// source. Hash distinguishes known-empty files from unknown line counts:
+	// hashed empty files have Lines == 0 and Hash != ""; secret_like, too-large,
+	// and otherwise-unhashed files have Lines == 0 and Hash == "". Semantics:
+	// count('\n') + 1 when the file is non-empty and does not end in a newline;
+	// an empty file is 0.
 	Lines      int    `json:"lines,omitempty"`
 	Hash       string `json:"hash"`
 	Generated  bool   `json:"generated,omitempty"`
 	SecretLike bool   `json:"secret_like,omitempty"`
+}
+
+// KnownEmptyFile reports whether the index has authoritative evidence that a
+// file contains zero citable lines. Hash is the discriminator: Lines == 0 with
+// Hash == "" means the line count is unknown, not known-empty.
+func KnownEmptyFile(file FileRecord) bool {
+	return file.Lines == 0 && file.Hash != ""
 }
 
 type SymbolRecord struct {

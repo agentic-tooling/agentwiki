@@ -128,7 +128,7 @@ func ArchitecturePrompt(idx index.Loaded) string {
 	}
 	b.WriteString("\nFiles:\n")
 	for _, file := range idx.Files {
-		if file.SecretLike {
+		if file.SecretLike || index.KnownEmptyFile(file) {
 			continue
 		}
 		fmt.Fprintf(&b, "- %s\t%s\t%s\t%d lines\n", file.Path, file.Kind, file.Language, file.Lines)
@@ -236,8 +236,11 @@ func validateCitation(page string, citation verify.Citation, files map[string]in
 	if !inIndex {
 		return fmt.Errorf("%s cites %s, which is not in the index", page, citation.File)
 	}
-	if citation.StartLine != 0 && record.Lines > 0 {
-		if citation.StartLine < 1 || citation.StartLine > citation.EndLine || citation.EndLine > record.Lines {
+	if citation.StartLine != 0 {
+		if index.KnownEmptyFile(record) {
+			return fmt.Errorf("%s cites %s:%d-%d, but %s is empty and cannot support ranged citation evidence; replace or omit the unsupported claim", page, citation.File, citation.StartLine, citation.EndLine, citation.File)
+		}
+		if record.Lines > 0 && (citation.StartLine < 1 || citation.StartLine > citation.EndLine || citation.EndLine > record.Lines) {
 			return fmt.Errorf("%s cites %s:%d-%d outside indexed line bounds 1-%d", page, citation.File, citation.StartLine, citation.EndLine, record.Lines)
 		}
 	}

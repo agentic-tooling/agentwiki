@@ -61,6 +61,37 @@ func TestLoadRejectsSymlinkedIndexFile(t *testing.T) {
 	}
 }
 
+func TestKnownEmptyFileUsesHashAsLineCountAuthority(t *testing.T) {
+	tests := []struct {
+		name string
+		file FileRecord
+		want bool
+	}{
+		{
+			name: "known empty hashed file",
+			file: FileRecord{Path: ".gitkeep", Lines: 0, Hash: "empty-hash"},
+			want: true,
+		},
+		{
+			name: "unknown unhashed line count",
+			file: FileRecord{Path: "large.go", Lines: 0, Hash: ""},
+			want: false,
+		},
+		{
+			name: "non-empty hashed file",
+			file: FileRecord{Path: "main.go", Lines: 1, Hash: "content-hash"},
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := KnownEmptyFile(tt.file); got != tt.want {
+				t.Fatalf("KnownEmptyFile(%#v) = %v, want %v", tt.file, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSnapshotHashMatchesPersistedHashWithoutMutatingInput(t *testing.T) {
 	baseDir := t.TempDir()
 	snapshot := Snapshot{

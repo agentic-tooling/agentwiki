@@ -113,6 +113,41 @@ func TestRunReportsBrokenCitations(t *testing.T) {
 	}
 }
 
+func TestVerifyPagesReportsKnownEmptyRangedCitationAsError(t *testing.T) {
+	idx := index.Loaded{
+		State: index.State{IndexHash: "test-index"},
+		Files: []index.FileRecord{
+			{Path: ".gitkeep", Kind: index.FileKindSource, Lines: 0, Hash: "empty-hash"},
+			{Path: "empty.txt", Kind: index.FileKindDocs, Lines: 0, Hash: "empty-hash"},
+			{Path: "large.go", Kind: index.FileKindSource, Language: "go", Lines: 0},
+			{Path: "main.go", Kind: index.FileKindSource, Language: "go", Lines: 1, Hash: "main-hash"},
+		},
+	}
+	page := strings.Join([]string{
+		"# Architecture",
+		"",
+		"Known-empty placeholders are not evidence: `.gitkeep:1-1` and `empty.txt:1-1`.",
+		"Unknown line counts still warn: `large.go:1-99`.",
+		"Ordinary citations remain valid: `main.go:1-1`.",
+	}, "\n")
+
+	report := verify.VerifyPages(".agentwiki/wiki", idx, map[string][]byte{"architecture.md": []byte(page)})
+	if report.OK {
+		t.Fatalf("report.OK = true, want false: %#v", report)
+	}
+	if got := countFindingCode(report.Errors, "empty_file"); got != 2 {
+		t.Fatalf("empty_file errors = %d, want 2: %#v", got, report.Errors)
+	}
+	if got := countFindingCode(report.Warnings, "unknown_line_count"); got != 1 {
+		t.Fatalf("unknown_line_count warnings = %d, want 1: %#v", got, report.Warnings)
+	}
+	for _, finding := range report.Errors {
+		if finding.Code == "range_out_of_bounds" {
+			t.Fatalf("known-empty citation used generic range error: %#v", finding)
+		}
+	}
+}
+
 // TestRunReportsSecretFileCitation covers the secrets-never-read invariant:
 // a wiki page cites an indexed secret_like .env with a line range, and verify
 // must flag it secret_file, derive no line information from it (no
@@ -272,6 +307,16 @@ func assertFindingCode(t *testing.T, findings []verify.Finding, code string) {
 		}
 	}
 	t.Fatalf("findings missing code %q: %#v", code, findings)
+}
+
+func countFindingCode(findings []verify.Finding, code string) int {
+	count := 0
+	for _, finding := range findings {
+		if finding.Code == code {
+			count++
+		}
+	}
+	return count
 }
 
 func writeFile(t *testing.T, root, name, content string) {
