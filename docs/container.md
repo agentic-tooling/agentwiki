@@ -103,6 +103,20 @@ labels:
 The default local image uses `VERSION=dev`, so untagged local builds do not
 masquerade as release `0.0.1` builds.
 
+## Published Images
+
+Release images are published to `ghcr.io/agentic-tooling/agentwiki` only with
+immutable tags:
+
+```sh
+docker run --rm ghcr.io/agentic-tooling/agentwiki:v0.0.1 --version
+docker run --rm ghcr.io/agentic-tooling/agentwiki:sha-<full-revision> --version
+```
+
+There is no `latest` tag and no branch, short-SHA, or `X.Y` alias. See
+[Releases](releases.md) for publication policy, provenance, SBOM, and recovery
+details.
+
 ## Troubleshooting
 
 - `codex not available` during container generation is expected unless you are
@@ -116,4 +130,4 @@ masquerade as release `0.0.1` builds.
   needed by the compiled binary. It does not include build tools or harness
   CLIs.
 
-Registry publishing and multi-platform promotion are intentionally deferred.
+For release image publishing and exact tag policy, see [Releases](releases.md).
