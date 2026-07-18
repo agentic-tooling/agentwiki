@@ -318,6 +318,8 @@ func (report *Report) checkCitation(citation Citation, files map[string]index.Fi
 
 	if citation.StartLine != 0 {
 		switch {
+		case index.KnownEmptyFile(record):
+			report.addError(citation, "empty_file", "file is empty and cannot support ranged citation evidence")
 		case record.Lines == 0:
 			report.addWarning(citation, "unknown_line_count", "file line count is unknown in the index; skipping range bounds")
 		case !rangeInBounds(citation.StartLine, citation.EndLine, record.Lines):

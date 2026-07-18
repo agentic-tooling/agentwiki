@@ -13,20 +13,41 @@ import (
 	"github.com/agentic-tooling/agentwiki/internal/harness"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/scanner"
+	"github.com/agentic-tooling/agentwiki/internal/update"
 	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
+
+const knownEmptyHash = "known-empty-hash"
 
 // validatorIndex is a small in-memory index snapshot for validateHarnessMarkdown
 // unit tests: one 10-line source file, one secret_like file, and one symbol.
 func validatorIndex() index.Loaded {
 	return index.Loaded{
 		Files: []index.FileRecord{
-			{Path: "main.go", Kind: index.FileKindSource, Language: "go", Lines: 10},
+			{Path: "main.go", Kind: index.FileKindSource, Language: "go", Lines: 10, Hash: "main-hash"},
+			{Path: ".gitkeep", Kind: index.FileKindSource, Lines: 0, Hash: knownEmptyHash},
+			{Path: "empty.txt", Kind: index.FileKindDocs, Lines: 0, Hash: knownEmptyHash},
+			{Path: "large.go", Kind: index.FileKindSource, Language: "go", Lines: 0},
 			{Path: ".env", Kind: index.FileKindSecretLike, SecretLike: true},
 		},
 		Symbols: []index.SymbolRecord{
 			{Name: "main", Kind: "func", Language: "go", File: "main.go", StartLine: 1, EndLine: 10},
 		},
+	}
+}
+
+func TestArchitecturePromptOmitsKnownEmptyFiles(t *testing.T) {
+	idx := validatorIndex()
+	prompt := ArchitecturePrompt(idx)
+	for _, forbidden := range []string{".gitkeep", "empty.txt"} {
+		if strings.Contains(prompt, forbidden) {
+			t.Fatalf("ArchitecturePrompt included known-empty file %q:\n%s", forbidden, prompt)
+		}
+	}
+	for _, want := range []string{"- main.go\tsource\tgo\t10 lines", "- large.go\tsource\tgo\t0 lines"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("ArchitecturePrompt missing %q:\n%s", want, prompt)
+		}
 	}
 }
 
@@ -56,6 +77,42 @@ func TestValidateHarnessMarkdownRejectsNotInIndexCitation(t *testing.T) {
 	md := "# Architecture\n\nSee `missing.go:1-2`.\n"
 	if err := validateHarnessMarkdown(ArchitecturePage, md, validatorIndex()); err == nil {
 		t.Fatal("validateHarnessMarkdown accepted a not-in-index citation, want rejection")
+	}
+}
+
+func TestValidateHarnessMarkdownRejectsKnownEmptyFileCitation(t *testing.T) {
+	tests := []struct {
+		name string
+		md   string
+	}{
+		{
+			name: "gitkeep",
+			md:   "# Architecture\n\nSee `.gitkeep:1-1`.\n",
+		},
+		{
+			name: "ordinary empty file",
+			md:   "# Architecture\n\nSee `empty.txt:1-1`.\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateHarnessMarkdown(ArchitecturePage, tt.md, validatorIndex())
+			if err == nil {
+				t.Fatal("validateHarnessMarkdown accepted a known-empty file citation, want rejection")
+			}
+			for _, want := range []string{"empty", "cannot support ranged citation evidence", "replace or omit"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error = %v, want %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateHarnessMarkdownAllowsUnknownLineCountCitation(t *testing.T) {
+	md := "# Architecture\n\nSee `large.go:1-99`.\n"
+	if err := validateHarnessMarkdown(ArchitecturePage, md, validatorIndex()); err != nil {
+		t.Fatalf("validateHarnessMarkdown rejected unknown line count citation: %v", err)
 	}
 }
 
@@ -225,6 +282,58 @@ func TestGenerateHarnessRepairsInvalidRangeAgainstIndexedEvidence(t *testing.T) 
 	repairAuditPrompt := readFileString(t, prompts[1])
 	if strings.Contains(repairAuditPrompt, invalid) || !strings.Contains(repairAuditPrompt, redactedInvalidDraft) {
 		t.Fatalf("repair audit prompt = %q, want prior invalid draft redacted", repairAuditPrompt)
+	}
+}
+
+func TestGenerateHarnessRepairsKnownEmptyCitation(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".gitkeep", "empty.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Default()
+	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	invalid := "# Architecture\n\n## Summary\n\nThe placeholder proves structure at `.gitkeep:1-1`.\n"
+	valid := "# Architecture\n\n## Summary\n\nThe entrypoint is indexed at `main.go:1-3`.\n"
+	fake := &sequenceHarness{markdown: []string{invalid, valid}}
+
+	_, err := GenerateHarness(context.Background(), HarnessOptions{Root: root, Config: cfg, Harness: fake})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls != 2 {
+		t.Fatalf("harness calls = %d, want initial plus repair", fake.calls)
+	}
+	for _, forbidden := range []string{".gitkeep", "empty.txt"} {
+		if strings.Contains(fake.prompts[0], forbidden) {
+			t.Fatalf("initial prompt included known-empty file %q:\n%s", forbidden, fake.prompts[0])
+		}
+	}
+	for _, want := range []string{"empty", "cannot support ranged citation evidence", "replace or omit"} {
+		if !strings.Contains(fake.prompts[1], want) {
+			t.Fatalf("repair prompt missing %q:\n%s", want, fake.prompts[1])
+		}
+	}
+	page, err := os.ReadFile(filepath.Join(root, ".agentwiki", "wiki", ArchitecturePage))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(page) != valid {
+		t.Fatalf("page = %q, want repaired markdown", page)
+	}
+	state, err := update.LoadDependencies(filepath.Join(root, cfg.WikiDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	architecture := dependencyByPage(t, state, ArchitecturePage)
+	if len(architecture.Citations) != 1 || architecture.Citations[0].File != "main.go" {
+		t.Fatalf("architecture citations = %#v, want repaired main.go citation only", architecture.Citations)
 	}
 }
 
@@ -398,6 +507,46 @@ func TestRunValidatedHarnessOversizedRepairPromptFailsWithoutRepairCall(t *testi
 	}
 	if fake.calls != 1 {
 		t.Fatalf("harness calls = %d, want no repair call after prompt bound failure", fake.calls)
+	}
+}
+
+func TestGenerateHarnessRejectsRepeatedKnownEmptyCitationBeforeWritingPage(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitkeep"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &sequenceHarness{markdown: []string{
+		"# Architecture\n\nUnsupported empty citation `.gitkeep:1-1`.\n",
+		"# Architecture\n\nStill unsupported empty citation `.gitkeep:1-1`.\n",
+	}}
+
+	_, err := GenerateHarness(context.Background(), HarnessOptions{Root: root, Config: cfg, Harness: fake})
+	if err == nil {
+		t.Fatal("GenerateHarness succeeded with repeated known-empty citation, want failure")
+	}
+	for _, want := range []string{"repair failed strict validation after 1 repair attempt", "empty", "replace or omit"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("GenerateHarness error = %v, want %q", err, want)
+		}
+	}
+	if _, statErr := os.Stat(filepath.Join(root, ".agentwiki", "wiki", ArchitecturePage)); !os.IsNotExist(statErr) {
+		t.Fatalf("architecture page stat err = %v, want not exist", statErr)
+	}
+	state, loadErr := update.LoadDependencies(filepath.Join(root, cfg.WikiDir))
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	for _, dependency := range state.Pages {
+		if dependency.Page == ArchitecturePage {
+			t.Fatalf("architecture dependency persisted after rejected output: %#v", dependency)
+		}
 	}
 }
 

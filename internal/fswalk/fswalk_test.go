@@ -9,6 +9,8 @@ import (
 	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
+const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
 // TestWalkCountsLines verifies FileRecord.Lines is computed in the same
 // streaming pass as the hash and follows 1-based inclusive citation semantics:
 // trailing-newline and no-trailing-newline files count the same, an empty file
@@ -25,6 +27,8 @@ func TestWalkCountsLines(t *testing.T) {
 	write("notrailing.go", "package a\nfunc F() {}")
 	write("oneline.go", "x")
 	write("empty.go", "")
+	write(".gitkeep", "")
+	write("empty.txt", "")
 	write(".env", "TOKEN=abc\nAPI=def\n")
 
 	secretOpened := false
@@ -52,14 +56,30 @@ func TestWalkCountsLines(t *testing.T) {
 		"notrailing.go": 2,
 		"oneline.go":    1,
 		"empty.go":      0,
+		".gitkeep":      0,
+		"empty.txt":     0,
 	} {
 		if got := byPath[name].Lines; got != want {
 			t.Fatalf("%s Lines = %d, want %d", name, got, want)
 		}
 	}
+	for _, name := range []string{"empty.go", ".gitkeep", "empty.txt"} {
+		if got := byPath[name].Hash; got != emptySHA256 {
+			t.Fatalf("%s Hash = %q, want empty SHA-256", name, got)
+		}
+		if !index.KnownEmptyFile(byPath[name]) {
+			t.Fatalf("%s record = %#v, want known-empty file", name, byPath[name])
+		}
+	}
+	if gitkeep := byPath[".gitkeep"]; gitkeep.Kind != index.FileKindSource || gitkeep.Language != "" {
+		t.Fatalf(".gitkeep record = %#v, want source kind with no language", gitkeep)
+	}
+	if txt := byPath["empty.txt"]; txt.Kind != index.FileKindDocs || txt.Language != "" {
+		t.Fatalf("empty.txt record = %#v, want docs kind with no language", txt)
+	}
 
 	env := byPath[".env"]
-	if env.Lines != 0 || env.Hash != "" || !env.SecretLike || env.Kind != index.FileKindSecretLike {
+	if env.Lines != 0 || env.Hash != "" || index.KnownEmptyFile(env) || !env.SecretLike || env.Kind != index.FileKindSecretLike {
 		t.Fatalf(".env record = %#v, want Lines=0, empty hash, secret_like", env)
 	}
 }
