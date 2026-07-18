@@ -256,6 +256,21 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if got := strings.Count(text, `release_remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"`); got != 2 {
 		t.Fatalf("release workflow authenticated remote setup count = %d, want 2:\n%s", got, text)
 	}
+	githubReleaseBlock := jobBlock(t, text, "github-release:", "container:")
+	for _, want := range []string{
+		"uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1",
+		"ref: ${{ needs.resolve.outputs.source_ref }}",
+		"fetch-depth: 0",
+		"persist-credentials: false",
+		"uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1",
+		"gh release create \"$RELEASE_TAG\" dist/* --title \"AgentWiki $RELEASE_TAG\" --generate-notes --verify-tag",
+	} {
+		if !strings.Contains(githubReleaseBlock, want) {
+			t.Fatalf("github-release job missing %q:\n%s", want, githubReleaseBlock)
+		}
+	}
+	assertBefore(t, githubReleaseBlock, "uses: actions/checkout@", "gh release create")
+	assertBefore(t, githubReleaseBlock, "persist-credentials: false", "gh release create")
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "run:") && (strings.Contains(trimmed, "inputs.tag") || strings.Contains(trimmed, "github.ref_name")) {
@@ -265,6 +280,20 @@ func TestReleaseWorkflowContract(t *testing.T) {
 			t.Fatalf("gh release create must use --verify-tag to avoid auto-creating tags: %s", trimmed)
 		}
 	}
+}
+
+func jobBlock(t *testing.T, text, start, end string) string {
+	t.Helper()
+	startIndex := strings.Index(text, start)
+	if startIndex < 0 {
+		t.Fatalf("could not locate job block %q..%q", start, end)
+	}
+	endOffset := strings.Index(text[startIndex+len(start):], end)
+	if endOffset < 0 {
+		t.Fatalf("could not locate job block %q..%q", start, end)
+	}
+	endIndex := startIndex + len(start) + endOffset
+	return text[startIndex:endIndex]
 }
 
 func assertBefore(t *testing.T, text, first, second string) {
