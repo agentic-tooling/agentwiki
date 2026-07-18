@@ -256,7 +256,14 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	if got := strings.Count(text, `release_remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"`); got != 2 {
 		t.Fatalf("release workflow authenticated remote setup count = %d, want 2:\n%s", got, text)
 	}
+	verifyAssetsBlock := jobBlock(t, text, "verify-assets:", "github-release:")
+	if want := "if: ${{ always() && needs.resolve.outputs.release_needed == 'true' && needs.native-artifacts.result == 'success' }}"; !strings.Contains(verifyAssetsBlock, want) {
+		t.Fatalf("verify-assets job missing exact if condition %q:\n%s", want, verifyAssetsBlock)
+	}
 	githubReleaseBlock := jobBlock(t, text, "github-release:", "container:")
+	if want := "if: ${{ always() && needs.resolve.outputs.release_needed == 'true' && needs.resolve.outputs.publish_github_release == 'true' && needs.verify-assets.result == 'success' }}"; !strings.Contains(githubReleaseBlock, want) {
+		t.Fatalf("github-release job missing exact if condition %q:\n%s", want, githubReleaseBlock)
+	}
 	for _, want := range []string{
 		"uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1",
 		"ref: ${{ needs.resolve.outputs.source_ref }}",
