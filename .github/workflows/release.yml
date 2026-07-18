@@ -202,7 +202,7 @@ jobs:
 
   verify-assets:
     needs: [resolve, native-artifacts]
-    if: ${{ needs.resolve.outputs.release_needed == 'true' }}
+    if: ${{ always() && needs.resolve.outputs.release_needed == 'true' && needs.native-artifacts.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -231,7 +231,7 @@ jobs:
 
   github-release:
     needs: [resolve, verify-assets]
-    if: ${{ needs.resolve.outputs.release_needed == 'true' && needs.resolve.outputs.publish_github_release == 'true' }}
+    if: ${{ always() && needs.resolve.outputs.release_needed == 'true' && needs.resolve.outputs.publish_github_release == 'true' && needs.verify-assets.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
