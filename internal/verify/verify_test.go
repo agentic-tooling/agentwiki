@@ -339,3 +339,74 @@ func runGit(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %v: %v\n%s", args, err, output)
 	}
 }
+
+// TestVerifyPagesChecksInternalLinksAndModuleAgreement covers the two strict
+// structural checks: links resolve to real pages, and index.md and modules/
+// list the same set.
+func TestVerifyPagesChecksInternalLinksAndModuleAgreement(t *testing.T) {
+	tests := []struct {
+		name     string
+		contents map[string][]byte
+		wantCode string
+	}{
+		{
+			name: "resolving links and agreeing index",
+			contents: map[string][]byte{
+				"index.md":      []byte("# I\n\n- [Quickstart](quickstart.md)\n- [a](modules/a.md)\n"),
+				"quickstart.md": []byte("# Q\n"),
+				"modules/a.md":  []byte("# A\n\n[Wiki index](../index.md)\n"),
+			},
+		},
+		{
+			name: "dangling link",
+			contents: map[string][]byte{
+				"index.md": []byte("# I\n\n- [Gone](architecture.md)\n"),
+			},
+			wantCode: "link_unresolved",
+		},
+		{
+			// README prose is embedded verbatim, so its links point at repo
+			// files verify does not generate and must not report.
+			name: "readme link in the embedded summary",
+			contents: map[string][]byte{
+				"index.md":      []byte("# I\n\nSee the [guide](CONTRIBUTING.md) and [docs](docs/usage.md).\n\n- [Quickstart](quickstart.md)\n"),
+				"quickstart.md": []byte("# Q\n\nSee the [guide](CONTRIBUTING.md).\n"),
+			},
+		},
+		{
+			name: "module page missing from index",
+			contents: map[string][]byte{
+				"index.md":     []byte("# I\n"),
+				"modules/a.md": []byte("# A\n"),
+			},
+			wantCode: "module_index_mismatch",
+		},
+		{
+			name: "module pages without an index",
+			contents: map[string][]byte{
+				"modules/a.md": []byte("# A\n"),
+			},
+			wantCode: "module_index_mismatch",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			report := verify.VerifyPages(".agentwiki/wiki", index.Loaded{}, test.contents)
+			if test.wantCode == "" {
+				if !report.OK {
+					t.Fatalf("errors = %#v, want none", report.Errors)
+				}
+				return
+			}
+			found := false
+			for _, finding := range report.Errors {
+				if finding.Code == test.wantCode {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("errors = %#v, want %s", report.Errors, test.wantCode)
+			}
+		})
+	}
+}

@@ -55,8 +55,8 @@ func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 			t.Fatalf("plan changes missing %s: %#v", code, plan.Changes)
 		}
 	}
-	if len(plan.Pages) != 2 || plan.AlreadyCurrent {
-		t.Fatalf("plan pages = %#v, want both deterministic pages", plan.Pages)
+	if len(plan.Pages) != 3 || plan.AlreadyCurrent {
+		t.Fatalf("plan pages = %#v, want every deterministic page", plan.Pages)
 	}
 	for _, expected := range []struct {
 		page  string
@@ -81,7 +81,7 @@ func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatalf("decode update result: %v\n%s", err, stdout)
 	}
-	if result.AlreadyCurrent || len(result.EvaluatedPages) != 2 || len(result.ChangedPages) == 0 || !result.Verification.OK {
+	if result.AlreadyCurrent || len(result.EvaluatedPages) != 3 || len(result.ChangedPages) == 0 || !result.Verification.OK {
 		t.Fatalf("update result = %#v", result)
 	}
 	if _, err := update.LoadSuccessfulState(filepath.Join(repo.root, ".agentwiki")); err != nil {

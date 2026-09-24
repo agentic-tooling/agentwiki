@@ -92,11 +92,46 @@ agentwiki verify --strict
 
 The deterministic generator writes:
 
+- `.agentwiki/wiki/index.md`
 - `.agentwiki/wiki/quickstart.md`
 - `.agentwiki/wiki/source-map.md`
+- `.agentwiki/wiki/modules/<slug>.md`, one per qualifying directory
 
 These pages are derived only from the persisted index. No agent CLI or network
 access is required.
+
+## Index and module pages
+
+`index.md` is the wiki table of contents: the repo summary, links to the other
+pages, a table of modules, a routes table when routes were indexed, an "Other
+Source" list, and a generation footer carrying the index hash, source head, and
+agentwiki version.
+
+A module is a directory holding at least `modules.min_symbols` indexed symbols,
+counted for that directory alone, at most `modules.max_depth` below the repo
+root. Its page slug is the directory path lowercased with every character
+outside `[a-z0-9-]` replaced by `-` and runs collapsed, so `internal/cli`
+becomes `modules/internal-cli.md`. Files that sit at the repo root form the
+module `root`. When more than `modules.max_pages` directories qualify, the top
+directories by symbol count keep their pages, the rest fold into their nearest
+qualifying ancestor, and anything with no qualifying ancestor is listed under
+"Other Source" in `index.md`.
+
+Each module page carries a fixed overview placeholder (prose lands in a later
+release), a files table, an exported symbols table, "Depends On" and "Depended
+On By" lists, and the routes defined in that module. Unexported symbols appear
+only inside a collapsed block, and only when `modules.include_unexported` is
+true. The index derives "exported" from Go-style capitalization, so a module
+where nothing is marked exported (a TypeScript package, for example) lists all
+of its symbols in the main table.
+
+These pages are pure functions of the persisted index, so repeated runs over an
+unchanged index produce identical bytes. `update --plan` regenerates a module
+page only when a file in that module changed (`module_files_changed`), the
+module's file set changed (`module_membership_changed`), or an import edge
+touching it changed (`import_edges_changed`). `verify --strict` additionally
+checks that every wiki-internal Markdown link resolves and that `index.md` and
+`modules/` list the same pages.
 
 ## Generate an architecture page
 
@@ -368,7 +403,20 @@ exclude:
   - ".git/**"
   - ".agentwiki/**"
   - ".personalwiki/**"
+modules:
+  min_symbols: 5
+  max_depth: 3
+  max_pages: 40
+  include_unexported: false
 ```
+
+The `modules` block controls which directories get their own page:
+`min_symbols` is the per-directory symbol floor, `max_depth` the directory
+depth ceiling below the repo root, `max_pages` the cap on generated module
+pages, and `include_unexported` whether unexported symbols appear in a
+collapsed block. A config file written before these keys existed keeps working
+and uses the defaults above; the three numeric keys must be greater than zero
+when present.
 
 Use `--wiki-dir` during initialization to select another project-relative
 artifact directory:

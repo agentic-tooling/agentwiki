@@ -1,10 +1,11 @@
 package wiki
 
 import (
-	"encoding/json"
 	"sort"
 
+	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/update"
 	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
@@ -13,22 +14,35 @@ const (
 	quickstartGenerator   = "quickstart/v1"
 	sourceMapGenerator    = "source-map/v1"
 	architectureGenerator = "architecture/v1"
+	indexGenerator        = "index/v1"
+	moduleGenerator       = "module/v1"
 )
 
 var (
 	quickstartInputs   = []string{"files", "git", "languages", "repo", "routes", "state", "symbols"}
 	sourceMapInputs    = []string{"configs", "errors", "files", "git", "imports", "languages", "routes", "state", "symbols"}
 	architectureInputs = []string{"files", "imports", "languages", "repo", "routes", "symbols"}
+	indexInputs        = []string{"files", "imports", "repo", "routes", "state", "symbols"}
+	moduleInputs       = []string{"files", "imports", "routes", "symbols"}
 )
 
 // GeneratorVersions returns the current generator contract for each managed
-// wiki page. Callers may compare it with persisted page dependencies.
-func GeneratorVersions() map[string]string {
-	return map[string]string{
+// wiki page, including module pages. Callers pass every snapshot whose modules
+// matter: the union keeps a newly qualifying directory plannable while a page
+// that stopped qualifying stays known long enough to be orphan-deleted.
+func GeneratorVersions(snapshots []index.Snapshot, cfg config.Config) map[string]string {
+	versions := map[string]string{
 		"quickstart.md":  quickstartGenerator,
 		"source-map.md":  sourceMapGenerator,
 		ArchitecturePage: architectureGenerator,
+		IndexPage:        indexGenerator,
 	}
+	for _, snapshot := range snapshots {
+		for _, page := range modules.Select(snapshot, ModuleOptions(cfg)).Pages() {
+			versions[page] = moduleGenerator
+		}
+	}
+	return versions
 }
 
 func buildPageDependency(idx index.Loaded, page, kind, generator, harnessName, model, effectiveModel, markdown string, inputs []string, inputMaterial any, includeSecretFiles bool) (update.PageDependency, error) {
@@ -44,7 +58,7 @@ func buildPageDependency(idx index.Loaded, page, kind, generator, harnessName, m
 		Model:          model,
 		EffectiveModel: effectiveModel,
 		IndexHash:      idx.State.IndexHash,
-		SourceHead:     sourceHead(idx.Git),
+		SourceHead:     index.Head(idx.Git),
 		IndexInputs:    append([]string(nil), inputs...),
 		Files:          dependencyFiles(idx, inputs, includeSecretFiles),
 		Symbols:        dependencySymbols(idx, inputs),
@@ -171,16 +185,6 @@ func citationDependencies(page, markdown string) []update.CitationDependency {
 		})
 	}
 	return result
-}
-
-func sourceHead(raw json.RawMessage) string {
-	var evidence struct {
-		Head string `json:"head"`
-	}
-	if err := json.Unmarshal(raw, &evidence); err != nil {
-		return ""
-	}
-	return evidence.Head
 }
 
 func containsString(values []string, target string) bool {

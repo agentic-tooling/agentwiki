@@ -133,9 +133,10 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	planOptions := update.PlanOptions{
 		Previous:          previous,
 		Current:           current,
-		CurrentGenerators: wiki.GeneratorVersions(),
+		CurrentGenerators: wiki.GeneratorVersions([]index.Snapshot{previous.Snapshot(), current}, cfg),
 		CurrentHarness:    cfg.Harness,
 		CurrentModel:      cfg.Model,
+		ModuleOptions:     wiki.ModuleOptions(cfg),
 	}
 	if dependencyErr == nil {
 		planOptions.Dependencies = dependencies.Pages

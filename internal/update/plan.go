@@ -8,6 +8,15 @@ import (
 	"strings"
 
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/modules"
+)
+
+// Page kinds that get module-scoped change detection instead of the generic
+// index-section matching.
+const (
+	KindIndex  = "index"
+	KindModule = "module"
+	IndexPage  = "index.md"
 )
 
 type Change struct {
@@ -49,6 +58,7 @@ type PlanOptions struct {
 	CurrentHarness     string
 	CurrentModel       string
 	CurrentPageOutputs map[string]string
+	ModuleOptions      modules.Options
 }
 
 func BuildPlan(opts PlanOptions) (Plan, error) {
@@ -68,8 +78,8 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 	plan := Plan{
 		Command:         "update",
 		Mode:            "plan",
-		BaseHead:        gitHead(opts.Previous.Git),
-		CurrentHead:     gitHead(opts.Current.Git),
+		BaseHead:        index.Head(opts.Previous.Git),
+		CurrentHead:     index.Head(opts.Current.Git),
 		IndexHashBefore: before,
 		IndexHashAfter:  after,
 		ChangedFiles:    []string{},
@@ -91,11 +101,26 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 			plan.Pages = append(plan.Pages, PagePlan{Page: page, Reasons: []Reason{{Code: opts.FallbackReason, Input: page}}})
 		}
 	} else {
+		graph := buildModuleGraph(opts)
+		known := make(map[string]struct{}, len(opts.Dependencies))
 		for _, dependency := range opts.Dependencies {
-			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentModel, opts.CurrentPageOutputs, before, gitHead(opts.Previous.Git))
+			known[dependency.Page] = struct{}{}
+			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentModel, opts.CurrentPageOutputs, before, index.Head(opts.Previous.Git), graph)
 			if len(reasons) > 0 {
 				plan.Pages = append(plan.Pages, PagePlan{Page: dependency.Page, Reasons: reasons})
 			}
+		}
+		// A module page (or index.md on a wiki generated before module pages
+		// existed) has no dependency record yet, so it would otherwise never be
+		// planned. Only pages this build can generate are added.
+		for _, page := range append([]string{IndexPage}, graph.current.Pages()...) {
+			if _, ok := known[page]; ok {
+				continue
+			}
+			if _, ok := opts.CurrentGenerators[page]; !ok {
+				continue
+			}
+			plan.Pages = append(plan.Pages, PagePlan{Page: page, Reasons: []Reason{{Code: "module_membership_changed", Input: page}}})
 		}
 		sort.Slice(plan.Pages, func(i, j int) bool { return plan.Pages[i].Page < plan.Pages[j].Page })
 	}
@@ -214,11 +239,76 @@ func groupRecords[T any](records []T, key func(T) string) map[string][]T {
 	return groups
 }
 
-func pageReasons(dependency PageDependency, changes []Change, generators map[string]string, currentHarness, currentModel string, outputs map[string]string, currentIndexHash, currentSourceHead string) []Reason {
+// moduleGraph holds the module selection before and after the proposed index,
+// which is what the module_* reasons compare.
+type moduleGraph struct {
+	previous modules.Selection
+	current  modules.Selection
+	before   map[string][]string
+	after    map[string][]string
+}
+
+func buildModuleGraph(opts PlanOptions) moduleGraph {
+	previousSnapshot := opts.Previous.Snapshot()
+	graph := moduleGraph{
+		previous: modules.Select(previousSnapshot, opts.ModuleOptions),
+		current:  modules.Select(opts.Current, opts.ModuleOptions),
+	}
+	graph.before = moduleEdgesBySlug(graph.previous, previousSnapshot.Imports)
+	graph.after = moduleEdgesBySlug(graph.current, opts.Current.Imports)
+	return graph
+}
+
+// moduleEdgesBySlug indexes every internal edge under both endpoints, so a
+// module sees changes to what it imports and to what imports it.
+func moduleEdgesBySlug(selection modules.Selection, imports []index.ImportRecord) map[string][]string {
+	edges := map[string][]string{}
+	for _, edge := range selection.InternalEdges(imports) {
+		label := edge.From + " -> " + edge.To
+		edges[edge.From] = append(edges[edge.From], label)
+		edges[edge.To] = append(edges[edge.To], label)
+	}
+	return edges
+}
+
+// moduleReasons replaces the generic index-section matching for module pages.
+// Section matching would replan every module page on any file change, which is
+// exactly the per-module cost this page kind exists to avoid.
+func moduleReasons(dependency PageDependency, changes []Change, graph moduleGraph, add func(code, input string)) {
+	slug := strings.TrimSuffix(strings.TrimPrefix(dependency.Page, "modules/"), ".md")
+	files := stringSet(dependency.Files)
+	for _, change := range changes {
+		if !strings.HasPrefix(change.Code, "file_") {
+			continue
+		}
+		if _, ok := files[change.Input]; ok {
+			add("module_files_changed", change.Input)
+		}
+	}
+	module, ok := graph.current.Lookup(slug)
+	if !ok {
+		add("module_membership_changed", slug)
+		return
+	}
+	if !reflect.DeepEqual(module.FilePaths(), sortedUnique(dependency.Files)) {
+		add("module_membership_changed", slug)
+	}
+	if !reflect.DeepEqual(sortedUnique(graph.before[slug]), sortedUnique(graph.after[slug])) {
+		add("import_edges_changed", slug)
+	}
+}
+
+func pageReasons(dependency PageDependency, changes []Change, generators map[string]string, currentHarness, currentModel string, outputs map[string]string, currentIndexHash, currentSourceHead string, graph moduleGraph) []Reason {
 	reasons := make(map[string]Reason)
 	add := func(code, input string) {
 		reason := Reason{Code: code, Input: input}
 		reasons[code+"\x00"+input] = reason
+	}
+	if dependency.Kind == KindIndex && !reflect.DeepEqual(graph.previous.Pages(), graph.current.Pages()) {
+		add("module_membership_changed", IndexPage)
+	}
+	if dependency.Kind == KindModule {
+		moduleReasons(dependency, changes, graph, add)
 	}
 	files := stringSet(dependency.Files)
 	citations := make(map[string]struct{}, len(dependency.Citations))
@@ -231,6 +321,11 @@ func pageReasons(dependency PageDependency, changes []Change, generators map[str
 	}
 	inputs := stringSet(dependency.IndexInputs)
 	for _, change := range changes {
+		// A module page's reasons come entirely from moduleReasons above, which
+		// already covers content edits through the module's own file hashes.
+		if dependency.Kind == KindModule {
+			break
+		}
 		if _, ok := inputs[change.Section]; ok {
 			add("index_input_hash_changed", change.Section)
 		}
@@ -295,20 +390,6 @@ func jsonEqual(left, right any) bool {
 	leftJSON, leftErr := json.Marshal(left)
 	rightJSON, rightErr := json.Marshal(right)
 	return leftErr == nil && rightErr == nil && string(leftJSON) == string(rightJSON)
-}
-
-func gitHead(value any) string {
-	content, err := json.Marshal(value)
-	if err != nil {
-		return ""
-	}
-	var evidence struct {
-		Head string `json:"head"`
-	}
-	if err := json.Unmarshal(content, &evidence); err != nil {
-		return ""
-	}
-	return evidence.Head
 }
 
 func stringSet(values []string) map[string]struct{} {

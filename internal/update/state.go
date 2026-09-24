@@ -109,6 +109,26 @@ func MergeDependencyState(state DependencyState, pages []PageDependency) (Depend
 	return state, nil
 }
 
+// RemovePages returns a copy of state without the named pages.
+func RemovePages(state DependencyState, pages []string) DependencyState {
+	if len(pages) == 0 {
+		return state
+	}
+	drop := make(map[string]struct{}, len(pages))
+	for _, page := range pages {
+		drop[page] = struct{}{}
+	}
+	kept := make([]PageDependency, 0, len(state.Pages))
+	for _, page := range state.Pages {
+		if _, ok := drop[page.Page]; ok {
+			continue
+		}
+		kept = append(kept, page)
+	}
+	state.Pages = kept
+	return state
+}
+
 func WriteDependencies(baseDir string, state DependencyState) error {
 	if err := canonicalizeDependencies(&state); err != nil {
 		return err

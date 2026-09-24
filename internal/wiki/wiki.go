@@ -3,17 +3,21 @@ package wiki
 import (
 	"context"
 	"path/filepath"
+	"sort"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/render"
-	"github.com/agentic-tooling/agentwiki/internal/update"
 )
 
 type GenerateOptions struct {
 	Root   string
 	Config config.Config
 	DryRun bool
+	// Version is the agentwiki version stamped into the index.md footer. Tests
+	// pin it; an empty value resolves the build's own version.
+	Version string
 }
 
 type GenerateResult struct {
@@ -30,11 +34,20 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 		return GenerateResult{}, err
 	}
 
-	pages := map[string]string{
-		"quickstart.md": render.QuickstartMarkdown(idx, opts.Config.WikiDir),
-		"source-map.md": render.SourceMapMarkdown(idx),
+	selection := modules.Select(idx.Snapshot(), ModuleOptions(opts.Config))
+	renderOpts := pageOptions(opts.Config, opts.Version, architectureExists(baseDir))
+	pages, dependencies, err := buildModulePages(idx, selection, renderOpts)
+	if err != nil {
+		return GenerateResult{}, err
 	}
-	names := []string{"quickstart.md", "source-map.md"}
+	pages["quickstart.md"] = render.QuickstartMarkdown(idx, opts.Config.WikiDir)
+	pages["source-map.md"] = render.SourceMapMarkdown(idx)
+
+	names := make([]string, 0, len(pages))
+	for name := range pages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	if opts.DryRun {
 		return GenerateResult{Pages: names}, nil
 	}
@@ -46,7 +59,12 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 	if err != nil {
 		return GenerateResult{}, err
 	}
-	if _, err := commitPagesAndDependencies(baseDir, pages, []update.PageDependency{quickstart, sourceMap}); err != nil {
+	present, err := existingWikiPages(filepath.Join(baseDir, "wiki"))
+	if err != nil {
+		return GenerateResult{}, err
+	}
+	dependencies = append(dependencies, quickstart, sourceMap)
+	if _, err := commitPagesAndDependencies(baseDir, pages, dependencies, orphanModulePages(present, selection)); err != nil {
 		return GenerateResult{}, err
 	}
 	return GenerateResult{Pages: names}, nil
