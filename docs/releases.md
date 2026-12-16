@@ -104,8 +104,8 @@ If no strict release tag exists, the first automatic release bootstraps exactly
 non-Conventional subjects.
 
 After a release tag exists, the workflow finds the latest strict `vX.Y.Z` tag
-and feeds only non-merge commit subjects after that tag into the repository
-release policy:
+and feeds the IDs and subjects of non-merge commits after that tag into the
+repository release policy:
 
 - `feat` or any breaking marker: minor
 - `fix`, `perf`, `refactor`, `revert`: patch
@@ -115,8 +115,22 @@ Malformed post-tag Conventional Commit subjects fail closed. If the policy
 returns `no release`, the workflow exits successfully without creating a tag,
 release, or image.
 
+The automated resolver skips the `.gitignore` change from PR #62 only when both
+its full commit ID `2033b274424148d474f4c422e271f57ec189cdc2` and subject
+`fixing ignore` match. This recovery leaves the existing history and tags intact
+and contributes no release bump. [Issue #63](https://github.com/agentic-tooling/agentwiki/issues/63)
+
 Automatic tags are annotated and pushed only after the workflow rechecks that
 the remote tag does not already exist. It never force-pushes.
+
+## Pull Request Checks
+
+The `PR Title` workflow validates both the title and each non-merge commit
+subject introduced by the PR. It checks the commits reachable from the PR head
+that are absent from the PR base, including for branches from forks. This check
+runs before a merge method is chosen so that merge commits and rebases preserve
+valid subjects. For a squash merge, use the validated PR title as the final
+commit subject.
 
 ## Manual Tags And Backfill
 
@@ -180,8 +194,10 @@ image exists but the release is missing, enable only `publish_github_release`.
 
 - `no release`: only non-release-worthy subjects were found after the latest
   release tag.
-- `malformed subject`: fix the post-tag commit or PR title history before
-  releasing.
+- `malformed subject`: correct a PR title or commit subject before merging. If a
+  malformed commit already reached `main`, investigate the failed range before
+  releasing. Retrying or appending a valid commit still leaves that commit in
+  the range.
 - `must be an annotated tag`: recreate the tag as an annotated tag.
 - `tag not found` during GitHub Release creation: the remote tag is missing;
   publication refuses to recreate it.
