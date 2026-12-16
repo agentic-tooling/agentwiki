@@ -371,7 +371,8 @@ go() {
   case "$3" in
     validate-tag) ;;
     validate-breaking-markers)
-      if [[ -n "$FIXTURE_HISTORY" && "$(cat)" != "$FIXTURE_HISTORY" ]]; then
+      actual_history="$(cat)"
+      if [[ -n "$FIXTURE_HISTORY" && "$actual_history" != "$FIXTURE_HISTORY" ]]; then
         echo "wrong history interval" >&2
         return 99
       fi
@@ -379,7 +380,7 @@ go() {
         echo "major releases are disabled" >&2
         return 1
       fi ;;
-    next-version) printf '%s\n' "$FIXTURE_POLICY_OUTPUT" ;;
+    next-version) cat >/dev/null; printf '%s\n' "$FIXTURE_POLICY_OUTPUT" ;;
     *) return 98 ;;
   esac
 }
