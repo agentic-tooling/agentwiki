@@ -34,7 +34,10 @@ reference or a fenced `mermaid` block matching the approved source. Omit the
 infrastructure files and their reference when infrastructure information is
 absent. Keep any open questions in the review. A missing file, changed hash,
 unmatched diagram, or unapproved image stops the export before replacing the
-output. Raw HTML and absolute or escaping local file links are unsupported.
+output. Keep AgentWiki's generated section markers in the Markdown. Word
+export omits the standalone start and end comments for `review`, `data-flow`,
+and `infrastructure` while retaining their contents. Other raw HTML and
+absolute or escaping local file links are unsupported.
 
 ## Export a project review
 

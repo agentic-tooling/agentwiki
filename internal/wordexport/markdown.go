@@ -36,7 +36,7 @@ func prepareReview(source []byte, diagrams []*diagram) ([]byte, error) {
 		return nil, fmt.Errorf("review.md project title: %w", err)
 	}
 	document.Meta = node{"title": node{"t": "MetaInlines", "c": titleContent}}
-	document.Blocks = document.Blocks[1:]
+	document.Blocks = slices.DeleteFunc(document.Blocks[1:], isSectionMarker)
 	for i, block := range document.Blocks {
 		rewritten, err := rewriteNode(block, diagrams)
 		if err != nil {
@@ -50,6 +50,22 @@ func prepareReview(source []byte, diagrams []*diagram) ([]byte, error) {
 		}
 	}
 	return json.Marshal(document)
+}
+
+// Omit AgentWiki's top-level ownership boundaries from the Word document.
+// Match the complete block so any additional raw markup still fails validation.
+func isSectionMarker(block node) bool {
+	fields, _ := block["c"].([]any)
+	if block["t"] != "RawBlock" || len(fields) != 2 || fields[0] != "html" {
+		return false
+	}
+	switch fields[1] {
+	case "<!-- agentwiki:review:start -->", "<!-- agentwiki:review:end -->",
+		"<!-- agentwiki:data-flow:start -->", "<!-- agentwiki:data-flow:end -->",
+		"<!-- agentwiki:infrastructure:start -->", "<!-- agentwiki:infrastructure:end -->":
+		return true
+	}
+	return false
 }
 
 func rewriteNodes(content any, diagrams []*diagram) (any, error) {

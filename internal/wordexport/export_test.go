@@ -3,6 +3,7 @@ package wordexport
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,6 +82,65 @@ func TestExport_DocsOnlyClone_ProducesWordReview(t *testing.T) {
 		if !slices.ContainsFunc(embedded, func(actual []byte) bool { return bytes.Equal(actual, approved) }) {
 			t.Errorf("did not embed the exact approved bytes of %s", name)
 		}
+	}
+}
+
+func TestPrepareReview_OnlyIgnoresExactManagedSections(t *testing.T) {
+	for _, tc := range []struct {
+		markup string
+		accept bool
+	}{
+		{"<!-- agentwiki:review:start -->", true},
+		{"<!-- agentwiki:review:end -->", true},
+		{"<!-- agentwiki:data-flow:start -->", true},
+		{"<!-- agentwiki:data-flow:end -->", true},
+		{"<!-- agentwiki:infrastructure:start -->", true},
+		{"<!-- agentwiki:infrastructure:end -->", true},
+		{"<!-- agentwiki:other:start -->", false},
+		{"<!-- agentwiki:review:start --><div>extra</div>", false},
+	} {
+		source, err := json.Marshal(pandocDocument{Blocks: []node{
+			{"t": "Header", "c": []any{1, []any{}, []node{{"t": "Str", "c": "Test"}}}},
+			{"t": "RawBlock", "c": []string{"html", tc.markup}},
+			{"t": "Para", "c": []node{{"t": "Str", "c": "Retained"}}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := prepareReview(source, nil)
+		if tc.accept {
+			if err != nil || bytes.Contains(out, []byte("RawBlock")) || !bytes.Contains(out, []byte("Retained")) {
+				t.Errorf("expected only the marker %q to be removed, got %s, %v", tc.markup, out, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "raw markup") {
+			t.Errorf("expected %q to be rejected as raw markup, got %v", tc.markup, err)
+		}
+	}
+}
+
+func TestExport_ManagedReview_KeepsContentWithoutSectionMarkers(t *testing.T) {
+	requirePandoc(t)
+	project := copyFixture(t)
+	editReview(t, project, func(review string) string {
+		return strings.NewReplacer(
+			"## Purpose and scope", "<!-- agentwiki:review:start -->\n\n## Purpose and scope",
+			"### Data flow", "<!-- agentwiki:review:end -->\n\n<!-- agentwiki:data-flow:start -->\n\n### Data flow",
+			"## Infrastructure", "<!-- agentwiki:data-flow:end -->\n\n<!-- agentwiki:infrastructure:start -->\n\n## Infrastructure",
+			"## Open questions", "<!-- agentwiki:infrastructure:end -->\n\n## Open questions",
+		).Replace(review)
+	})
+	before := readTestFile(t, filepath.Join(project, "review.md"))
+	document := string(exportFixture(t, project, "")[documentPart])
+	if strings.Contains(document, "agentwiki:") || strings.Count(document, "r:embed=") != 2 {
+		t.Fatal("expected both diagrams without section markers")
+	}
+	for _, want := range []string{"Purpose and scope", "Data flow", "Infrastructure", "Open questions", "Revision appendix"} {
+		if !strings.Contains(document, want) {
+			t.Errorf("managed review lost %q", want)
+		}
+	}
+	if !bytes.Equal(before, readTestFile(t, filepath.Join(project, "review.md"))) {
+		t.Fatal("export changed the Markdown or its section markers")
 	}
 }
 
