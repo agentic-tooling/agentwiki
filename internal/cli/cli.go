@@ -33,6 +33,7 @@ agentwiki generate  [--harness claude|codex|opencode|none] [--model MODEL] [--ti
 agentwiki verify    [--strict] [--json]
 agentwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
 agentwiki update [--plan] [--json] [--timeout DURATION] [--allow-renderer TEMPLATE]
+agentwiki project   init|add|show|collect|verify|generate|data-flow|infrastructure|export [--docs DIR] [ID]
 agentwiki version
 `
 
@@ -76,6 +77,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runAgents(ctx, args[1:], stdout, stderr)
 	case "update":
 		return runUpdate(ctx, args[1:], stdout, stderr)
+	case "project":
+		return runProject(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

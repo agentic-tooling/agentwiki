@@ -3,12 +3,56 @@ package git
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 )
+
+type isolatedEnvironmentKey struct{}
+
+// WithIsolatedEnvironment makes Git commands use their explicit checkout and
+// avoids worktree fsmonitor hooks for commands that inspect bound sources.
+func WithIsolatedEnvironment(ctx context.Context) context.Context {
+	return context.WithValue(ctx, isolatedEnvironmentKey{}, true)
+}
+
+// CheckoutState obtains the commit and cleanliness of the whole worktree.
+func CheckoutState(ctx context.Context, root string) (head string, clean bool, err error) {
+	head, err = runGit(ctx, root, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", false, err
+	}
+	status, err := runGit(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none")
+	return strings.TrimSpace(head), status == "", err
+}
+
+// PinnedFileHash hashes the unfiltered bytes of a regular file in a commit tree.
+// A missing blob in a partial checkout is reported without contacting a remote.
+func PinnedFileHash(ctx context.Context, root, revision, name string) (string, error) {
+	ctx = WithIsolatedEnvironment(ctx)
+	entry, err := runGit(ctx, root, "ls-tree", "-z", "--full-tree", revision, "--", ":(literal)"+name)
+	if err != nil {
+		return "", err
+	}
+	metadata, file, ok := strings.Cut(entry, "\t")
+	fields := strings.Fields(metadata)
+	if !ok || file != name+"\x00" || len(fields) != 3 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") {
+		return "", errors.New("pinned commit does not contain a regular file at this path")
+	}
+	hash := sha256.New()
+	cmd := readCommand(ctx, root, "cat-file", "blob", fields[2])
+	cmd.Stdout = hash
+	if err := cmd.Run(); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
 
 const (
 	defaultWikiDir = ".agentwiki"
@@ -106,8 +150,7 @@ func Ignored(ctx context.Context, root string, paths []string) (map[string]bool,
 	if len(paths) == 0 {
 		return ignored, nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "check-ignore", "--stdin")
-	cmd.Dir = root
+	cmd := readCommand(ctx, root, "check-ignore", "--stdin")
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\n") + "\n")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -126,12 +169,32 @@ func Ignored(ctx context.Context, root string, paths []string) (map[string]bool,
 }
 
 func runGit(ctx context.Context, root string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = root
+	cmd := readCommand(ctx, root, args...)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
 		return "", err
 	}
 	return stdout.String(), nil
+}
+
+func readCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
+	flags := []string{"--no-optional-locks"}
+	isolated, _ := ctx.Value(isolatedEnvironmentKey{}).(bool)
+	if isolated {
+		flags = append(flags, "--no-replace-objects", "-c", "core.fsmonitor=false")
+	}
+	cmd := exec.CommandContext(ctx, "git", append(flags, args...)...)
+	cmd.Dir = root
+	if isolated {
+		cmd.Env = make([]string, 0)
+		for _, variable := range os.Environ() {
+			name, _, _ := strings.Cut(variable, "=")
+			if !strings.HasPrefix(strings.ToUpper(name), "GIT_") {
+				cmd.Env = append(cmd.Env, variable)
+			}
+		}
+		cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
+	}
+	return cmd
 }

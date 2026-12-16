@@ -2,9 +2,12 @@ package devworkflow
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestPRTitleWorkflowContract(t *testing.T) {
@@ -20,11 +23,16 @@ func TestPRTitleWorkflowContract(t *testing.T) {
 		"permissions:\n  contents: read",
 		"runs-on: ubuntu-latest",
 		"uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1",
+		"fetch-depth: 0",
 		"persist-credentials: false",
 		"uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0",
 		"go-version-file: go.mod",
 		"PR_TITLE: ${{ github.event.pull_request.title }}",
 		"printf '%s\\n' \"$PR_TITLE\" | go run ./scripts/release-policy validate-subject --pr-title",
+		"PR_BASE: ${{ github.event.pull_request.base.sha }}",
+		"PR_HEAD: ${{ github.event.pull_request.head.sha }}",
+		"set -euo pipefail",
+		"git log -z --format='%H%x00%P%x00%s%x00%B' \"$PR_BASE..$PR_HEAD\" -- | go run ./scripts/release-policy validate-history",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("PR title workflow missing %q:\n%s", want, text)
@@ -65,6 +73,16 @@ func TestNativeArtifactsWorkflowContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(content)
+	uploads := strings.Split(text, "uses: actions/upload-artifact@")[1:]
+	if len(uploads) != 2 {
+		t.Fatalf("expected archive and checksum uploads, got %d", len(uploads))
+	}
+	for _, upload := range uploads {
+		step, _, _ := strings.Cut(upload, "\n      - ")
+		if !strings.Contains(step, "\n          retention-days: ${{ github.event_name == 'pull_request' && 2 || 7 }}\n") {
+			t.Fatal("each native upload must expire after two days for PRs and seven days otherwise")
+		}
+	}
 	for _, want := range []string{
 		"name: Native Artifacts",
 		"pull_request:",
@@ -164,13 +182,13 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		"release_remote=\"https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git\"",
 		"git fetch --force --tags \"$release_remote\" '+refs/tags/*:refs/tags/*'",
 		"tag=\"v0.0.1\"",
-		"git log --format=%s --no-merges \"$latest..HEAD\" | go run ./scripts/release-policy next-version --latest \"$latest\"",
+		"git log -z --format='%H%x00%P%x00%s%x00%B' \"$range\" -- | go run ./scripts/release-policy next-version --latest \"$latest\" --git-log",
 		"release_needed=false",
 		"go run ./scripts/release-policy validate-tag \"$tag\"",
-		"git cat-file -e \"$tag^{tag}\"",
+		"git cat-file -e \"refs/tags/$tag^{tag}\"",
 		"if [ \"$EVENT_NAME\" = \"workflow_dispatch\" ]; then",
-		"revision=\"$(git rev-parse \"$tag^{}\")\"",
-		"source_ref=\"$tag\"",
+		"revision=\"$(git rev-parse --verify \"refs/tags/$tag^{commit}\")\"",
+		"source_ref=\"$revision\"",
 		"event_revision=\"$(git rev-parse \"$EVENT_SHA^{}\")\"",
 		"git ls-remote --exit-code --tags \"$release_remote\" \"refs/tags/$RELEASE_TAG\"",
 		"git tag -a \"$RELEASE_TAG\" \"$RELEASE_REVISION\" -m \"Release $RELEASE_TAG\"",
@@ -208,6 +226,17 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	assertBefore(t, text, "quality:", "create-tag:")
 	assertBefore(t, text, "create-tag:", "native-artifacts:")
 	assertBefore(t, text, "verify-assets:", "github-release:")
+	resolveBlock := jobBlock(t, text, "\n  resolve:", "\n  quality:")
+	assertBefore(t, resolveBlock, `if [[ ! "$tag" =~ $V0_TAG_PATTERN ]]; then`, "uses: actions/checkout@")
+	assertBefore(t, resolveBlock, `if [[ ! "$candidate" =~ $V0_TAG_PATTERN ]]; then`, `tag="v0.0.1"`)
+	assertBefore(t, resolveBlock, `if [ "$release_needed" = "true" ]; then`+"\n"+`            if [[ ! "$tag" =~ $V0_TAG_PATTERN ]]; then`, `printf 'tag=%s\n'`)
+	if !strings.Contains(resolveBlock, `ref: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && 'refs/heads/main' || github.sha }}`) {
+		t.Fatal("tag pushes and dispatch must resolve against policy code from main")
+	}
+	createTagBlock := jobBlock(t, text, "\n  create-tag:", "\n  native-artifacts:")
+	assertBefore(t, createTagBlock, `if [[ ! "$RELEASE_TAG" =~ $V0_TAG_PATTERN ]]; then`, "git tag -a")
+	containerBlock := text[strings.Index(text, "\n  container:"):]
+	assertBefore(t, containerBlock, `if [[ ! "$RELEASE_TAG" =~ $V0_TAG_PATTERN ]]; then`, "uses: docker/build-push-action@")
 	for _, forbidden := range []string{
 		"actions/checkout@v4",
 		"actions/setup-go@v6",
@@ -278,6 +307,7 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	}
 	assertBefore(t, githubReleaseBlock, "uses: actions/checkout@", "gh release create")
 	assertBefore(t, githubReleaseBlock, "persist-credentials: false", "gh release create")
+	assertBefore(t, githubReleaseBlock, `if [[ ! "$RELEASE_TAG" =~ $V0_TAG_PATTERN ]]; then`, "gh release create")
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "run:") && (strings.Contains(trimmed, "inputs.tag") || strings.Contains(trimmed, "github.ref_name")) {
@@ -286,6 +316,140 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		if strings.Contains(trimmed, "gh release create") && !strings.Contains(trimmed, "--verify-tag") {
 			t.Fatalf("gh release create must use --verify-tag to avoid auto-creating tags: %s", trimmed)
 		}
+	}
+}
+
+func TestReleaseWorkflow_ResolvesOnlySupportedTags(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is required to exercise the GitHub Actions run steps")
+	}
+	content, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Env  map[string]string
+		Jobs map[string]struct {
+			Steps []struct{ Name, ID, Run string }
+		}
+	}
+	if err := yaml.Unmarshal(content, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	var preflight, resolve string
+	for _, step := range workflow.Jobs["resolve"].Steps {
+		if step.Name == "Validate selected tag before checkout" {
+			preflight = step.Run
+		}
+		if step.ID == "resolve" {
+			resolve = step.Run
+		}
+	}
+	if preflight == "" || resolve == "" {
+		t.Fatal("could not find release preflight and resolve scripts")
+	}
+
+	// Stub external commands so neither repository tags nor remote state can change.
+	const commands = `
+git() {
+  case "$1" in
+    fetch|cat-file) ;;
+    rev-parse)
+      if [[ "${3:-}" == 'refs/tags/v0.1.0^{commit}' ]]; then
+        printf '%s\n' 6060606060606060606060606060606060606060
+      else
+        printf '%s\n' 6050605060506050605060506050605060506050
+      fi ;;
+    tag) printf '%s\n' "$FIXTURE_TAGS" ;;
+    log) printf '%s\n' "${*: -2:1}" ;;
+    show) printf '%s\n' 2026-12-15T00:00:00Z ;;
+    *) return 97 ;;
+  esac
+}
+go() {
+  case "$3" in
+    validate-tag) ;;
+    validate-breaking-markers)
+      actual_history="$(cat)"
+      if [[ -n "$FIXTURE_HISTORY" && "$actual_history" != "$FIXTURE_HISTORY" ]]; then
+        echo "wrong history interval" >&2
+        return 99
+      fi
+      if [[ "$FIXTURE_BREAKING" == yes ]]; then
+        echo "major releases are disabled" >&2
+        return 1
+      fi ;;
+    next-version) cat >/dev/null; printf '%s\n' "$FIXTURE_POLICY_OUTPUT" ;;
+    *) return 98 ;;
+  esac
+}
+`
+	tests := []struct {
+		name, stage, event, refType, tag, tags, policyOutput, wantTag, wantError string
+		history, breaking                                                        string
+	}{
+		{name: "initial release ignores non-versioned tag", tags: "personalwiki-v0-snapshot", wantTag: "v0.0.1"},
+		{name: "release from policy output", tags: "v0.1.0", policyOutput: "release v0.2.0", wantTag: "v0.2.0"},
+		{name: "manual backfill", event: "workflow_dispatch", refType: "branch", tag: "v0.2.0", wantTag: "v0.2.0", tags: "v0.3.0\nv0.2.0\nv0.1.1\nv0.1.0", history: "6060606060606060606060606060606060606060..6050605060506050605060506050605060506050"},
+		{name: "first tag push scans to the root", refType: "tag", tag: "v0.0.1", wantTag: "v0.0.1", tags: "v0.0.1", history: "6050605060506050605060506050605060506050"},
+		{name: "tag over breaking history behind clean merge", refType: "tag", tag: "v0.2.0", tags: "v0.2.0\nv0.1.0", history: "6060606060606060606060606060606060606060..6050605060506050605060506050605060506050", breaking: "yes", wantError: "major releases are disabled"},
+		{name: "major tag push preflight", stage: "preflight", refType: "tag", tag: "v1.0.0", wantError: "Only strict v0.Y.Z"},
+		{name: "major dispatch preflight", stage: "preflight", event: "workflow_dispatch", tag: "v1.0.0", wantError: "Only strict v0.Y.Z"},
+		{name: "major dispatch resolver", stage: "resolve", event: "workflow_dispatch", tag: "v1.0.0", wantError: "Only strict v0.Y.Z"},
+		{name: "historical major forbids bootstrap", tags: "v1.0.0", wantError: "Historical tag v1.0.0"},
+		{name: "historical major forbids a v0 fallback", tags: "v1.0.0\nv0.1.0", wantError: "Historical tag v1.0.0"},
+		{name: "major policy output", tags: "v0.1.0", policyOutput: "release v1.0.0", wantError: "Only strict v0.Y.Z"},
+		{name: "multiline policy output", tags: "v0.1.0", policyOutput: "release v0.2.0\npublish_container=true", wantError: "Only strict v0.Y.Z"},
+		{name: "bare tag is invalid policy output", tags: "v0.1.0", policyOutput: "v0.2.0", wantError: "Unexpected release policy output"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			script := commands
+			if tt.stage != "resolve" {
+				script += "(\n" + preflight + "\n) || exit $?\n"
+			}
+			if tt.stage != "preflight" {
+				script += resolve
+			}
+			outputs := filepath.Join(t.TempDir(), "outputs")
+			event, refType := tt.event, tt.refType
+			if event == "" {
+				event = "push"
+			}
+			if refType == "" {
+				refType = "branch"
+			}
+			cmd := exec.Command(bash, "-c", script)
+			cmd.Env = append(os.Environ(),
+				"V0_TAG_PATTERN="+workflow.Env["V0_TAG_PATTERN"], "GITHUB_OUTPUT="+outputs,
+				"GITHUB_REPOSITORY=example/repo", "GH_TOKEN=placeholder", "EVENT_SHA=placeholder",
+				"EVENT_NAME="+event, "REF_TYPE="+refType, "REF_NAME="+tt.tag, "DISPATCH_TAG="+tt.tag,
+				"DISPATCH_PUBLISH_GITHUB_RELEASE=false", "DISPATCH_PUBLISH_CONTAINER=false",
+				"FIXTURE_TAGS="+tt.tags, "FIXTURE_POLICY_OUTPUT="+tt.policyOutput,
+				"FIXTURE_HISTORY="+tt.history, "FIXTURE_BREAKING="+tt.breaking,
+			)
+			log, err := cmd.CombinedOutput()
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(string(log), tt.wantError) {
+					t.Fatalf("workflow returned %v with output %q, want %q", err, log, tt.wantError)
+				}
+				if _, err := os.Stat(outputs); !os.IsNotExist(err) {
+					t.Fatalf("rejected tag wrote workflow outputs: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("workflow returned %v with output %q", err, log)
+			}
+			values, err := os.ReadFile(outputs)
+			if err != nil || !strings.Contains(string(values), "\ntag="+tt.wantTag+"\n") {
+				t.Fatalf("workflow outputs = %q, %v, want tag %q", values, err, tt.wantTag)
+			}
+			if (tt.event == "workflow_dispatch" || tt.refType == "tag") && !strings.Contains(string(values), "\nsource_ref=6050605060506050605060506050605060506050\n") {
+				t.Fatalf("workflow outputs = %q, want source pinned to the validated revision", values)
+			}
+		})
 	}
 }
 

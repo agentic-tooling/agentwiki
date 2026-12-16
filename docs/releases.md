@@ -77,6 +77,11 @@ The native archives contain exactly the binary, `LICENSE`, and `INSTALL.md`.
 The checksum manifest covers all archives plus `install.sh`, with sorted plain
 filenames and lowercase SHA-256 hex.
 
+Actions keeps temporary archives and checksums for two days on pull requests
+and seven days on release and manual runs. These retention periods apply to
+new workflow uploads only. Published GitHub Release assets stay available
+after the temporary copies expire.
+
 ## Native Build Matrix
 
 AgentWiki uses tree-sitter grammars through CGO, so release binaries are built
@@ -99,35 +104,52 @@ binary reports those values through `agentwiki version`.
 Pushes to `main` run the release workflow. Before any tag or publication is
 created, the workflow runs formatting, vet, uncached tests, and build gates.
 
-If no strict release tag exists, the first automatic release bootstraps exactly
-`v0.0.1`. This intentionally ignores legacy pre-tag history, which includes old
-non-Conventional subjects.
+If no strict release tag exists, the first automatic release bootstraps at
+`v0.0.1`. The bootstrap checks for breaking markers and accepts legacy pre-tag
+subjects that predate the Conventional Commit requirement.
 
-After a release tag exists, the workflow finds the latest strict `vX.Y.Z` tag
-and feeds only non-merge commit subjects after that tag into the repository
-release policy:
+After a release tag exists, the workflow finds the latest strict `v0.Y.Z` tag
+and uses non-merge commits after that tag to determine the release bump:
 
-- `feat` or any breaking marker: minor
+- `feat`: minor
 - `fix`, `perf`, `refactor`, `revert`: patch
 - `docs`, `test`, `ci`, `build`, `style`, `chore`: no release by themselves
 
-Malformed post-tag Conventional Commit subjects fail closed. If the policy
-returns `no release`, the workflow exits successfully without creating a tag,
-release, or image.
+The workflow rejects `!` in Conventional Commit headers and case-insensitive
+`BREAKING CHANGE:` or `BREAKING-CHANGE:` markers anywhere at the start of a
+message line, including merge commit bodies. Malformed post-tag Conventional
+Commit subjects and historical major release tags also fail the workflow. If
+the policy returns `no release`, the workflow exits successfully without creating
+a tag, release, or image.
+
+The automated resolver skips the `.gitignore` change from PR #62 only when both
+its full commit ID `2033b274424148d474f4c422e271f57ec189cdc2` and subject
+`fixing ignore` match. This recovery leaves the existing history and tags intact
+and contributes no release bump. [Issue #63](https://github.com/agentic-tooling/agentwiki/issues/63)
 
 Automatic tags are annotated and pushed only after the workflow rechecks that
 the remote tag does not already exist. It never force-pushes.
 
+## Pull Request Checks
+
+The `PR Title` workflow validates the title and each non-merge commit subject
+introduced by the PR. It checks every introduced commit message for breaking
+markers, including merge commit bodies and commits on forks. For a squash merge,
+use the validated PR title as the final commit subject.
+
 ## Manual Tags And Backfill
 
-Maintainers may create a manual annotated tag, including a manual major release
-tag such as `v1.0.0`. Lightweight tags are rejected.
+Maintainers may create manual annotated `v0.Y.Z` release tags. The repository
+owner must decide when to release a new major and update the release policy
+before publishing it.
 
-A strict tag push validates the tag, resolves its target commit, uses that
-commit timestamp as the build date, and publishes from the exact tag target.
+A tag push validates the tag and checks the target's history for breaking
+markers. The scan stops at the highest lower-version annotated `v0.Y.Z` tag
+reachable from the target, or includes the full history for the first release.
+The build uses the exact target commit and its timestamp.
 
-For recovery, run the `Release` workflow manually with an existing strict
-annotated tag. Two safe boolean switches independently control missing outputs:
+For recovery, run the `Release` workflow manually with an existing annotated
+`v0.Y.Z` tag. Two boolean switches independently control missing outputs:
 
 - `publish_github_release`: create the GitHub Release when it does not already
   exist.
@@ -166,6 +188,23 @@ The container build uses the exact resolved source revision and passes the same
 labels include version, revision, created timestamp, source URL, and license.
 Provenance and SBOM generation are enabled in the pinned Docker build action.
 
+## Container retention
+
+The GHCR Cleanup workflow runs on Mondays at 06:00 UTC. The scheduled run
+keeps the ten newest tagged image digests and their referenced manifests.
+It removes older images and orphaned manifests. GitHub Release downloads
+and Git tags are independent of this cleanup.
+
+Select **Actions → GHCR Cleanup → Run workflow** on `main` to preview
+the plan. A manual run always leaves package versions in place.
+
+Review the ten newest tagged image digests in `ghcr.io/agentic-tooling/agentwiki`.
+Each release's version and revision tags share a digest. Compare the planned
+retentions with the platform and attestation manifests that those digests
+reference. Some of these manifests have no tag. If the preview marks a
+referenced manifest for deletion or reports validation errors, disable
+the workflow and investigate before the next scheduled run.
+
 ## Rollback And Recovery
 
 Releases are immutable. If a release is wrong, do not overwrite its tag,
@@ -180,8 +219,10 @@ image exists but the release is missing, enable only `publish_github_release`.
 
 - `no release`: only non-release-worthy subjects were found after the latest
   release tag.
-- `malformed subject`: fix the post-tag commit or PR title history before
-  releasing.
+- `malformed subject`: correct a PR title or commit subject before merging. If a
+  malformed commit already reached `main`, investigate the failed range before
+  releasing. Retrying or appending a valid commit still leaves that commit in
+  the range.
 - `must be an annotated tag`: recreate the tag as an annotated tag.
 - `tag not found` during GitHub Release creation: the remote tag is missing;
   publication refuses to recreate it.
