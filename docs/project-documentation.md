@@ -149,6 +149,52 @@ data. The documentation repository's usual Git review establishes which
 snapshot is approved. A valid citation establishes a location and its recorded
 revision. Have a maintainer review whether that evidence supports the claim.
 
+## Draft a review
+
+Generate an offline outline from the approved evidence snapshot, or pass the
+run ID printed by `collect` to work from a staged snapshot. Generation needs
+only the documentation workspace and works without source checkouts.
+
+```sh
+agentwiki project generate invoicing
+agentwiki project generate --draft COLLECTION_RUN invoicing
+```
+
+The outline uses attributed owner statements, declared component roles, and
+approved connections. It includes a numbered walkthrough, a revision appendix,
+and open questions for missing purpose, data, or deployment details.
+
+To draft prose with an installed harness, preview the exact prompt first. The
+preview makes no harness request. Select `claude`, `codex`, or `opencode`
+explicitly and use the same budget and input run for generation. Run a harness
+only in an environment approved for these inputs.
+
+```sh
+agentwiki project generate --draft COLLECTION_RUN --harness codex --preview invoicing
+agentwiki project generate --draft COLLECTION_RUN --harness codex invoicing
+```
+
+The prompt contains approved owner statements, project relationships, and
+selected index locations and symbol names. It excludes checkout bindings,
+private revision URLs, source files, and raw indexes. It is limited to 24 KiB
+by default. Use `--max-prompt-bytes` to lower the budget and check the omission
+count in the preview. Use `--model` and `--timeout` for the selected harness.
+Generation rejects uncited paragraphs and out-of-packet citations. Deployment
+claims require a cited owner statement about deployment, releases, or infrastructure.
+
+Generation prints the path of a fresh ignored `review.md` draft with its matching
+`evidence.yaml`. The private `generation.json` records the generator, model
+when available, and input hashes. The draft reuses the project title and
+replaces only the content between `<!-- agentwiki:review:start -->` and
+`<!-- agentwiki:review:end -->`. Keep human-authored text and diagram sections
+outside those markers. The first run appends the proposed prose to an existing
+unmarked review and preserves the original wording.
+
+```sh
+agentwiki project verify --draft REVIEW_RUN invoicing
+git diff --no-index projects/invoicing/review.md .agentwiki-local/invoicing/drafts/REVIEW_RUN/review.md
+```
+
 ## Review and share changes
 
 Save each draft in a fresh directory under `.agentwiki-local/<id>/drafts/`.

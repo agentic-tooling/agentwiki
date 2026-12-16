@@ -39,7 +39,14 @@ func (h Codex) Detect(ctx context.Context) (Info, error) {
 }
 
 func (h Codex) Generate(ctx context.Context, req RunRequest) (RunResult, error) {
-	return h.adapter().generate(ctx, req)
+	adapter := h.adapter()
+	if req.Purpose == ProjectReviewPurpose && req.RepoRoot == "" && req.IndexDir == "" && req.WorkDir != "" {
+		adapter.args = func(model string) []string {
+			args := codexGenerateArgs(model)
+			return append(args[:len(args)-1], "--skip-git-repo-check", "-")
+		}
+	}
+	return adapter.generate(ctx, req)
 }
 
 func (h Codex) adapter() stdoutAdapter {

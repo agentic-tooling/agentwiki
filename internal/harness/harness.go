@@ -14,6 +14,8 @@ import (
 
 const defaultDetectTimeout = 10 * time.Second
 
+const ProjectReviewPurpose = "project-review"
+
 type Harness interface {
 	Name() string
 	Detect(ctx context.Context) (Info, error)
