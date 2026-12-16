@@ -108,8 +108,12 @@ func useReferences(manifest Manifest, review, document string) []referenceUse {
 			section = heading[1]
 		}
 		for _, span := range inlineCode.FindAllStringSubmatch(line, -1) {
-			if candidateReference(span[1], manifest) {
-				uses = append(uses, referenceUse{raw: span[1], section: fmt.Sprintf("%s:%d (%s)", document, number, section)})
+			code := span[1]
+			if strings.HasPrefix(strings.TrimSpace(line), "|") {
+				code = strings.ReplaceAll(code, `\|`, "|")
+			}
+			if candidateReference(code, manifest) {
+				uses = append(uses, referenceUse{raw: code, section: fmt.Sprintf("%s:%d (%s)", document, number, section)})
 			}
 		}
 	})
