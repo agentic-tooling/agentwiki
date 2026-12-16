@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/markup"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/secrets"
 )
@@ -44,6 +45,7 @@ type Citation struct {
 	EndLine             int    `json:"end_line,omitempty"`
 	Symbol              string `json:"symbol,omitempty"`
 	MismatchedRangeFile string `json:"mismatched_range_file,omitempty"`
+	Span                [2]int `json:"-"` // Ranged code span within the unwrapped Markdown.
 }
 
 type Finding struct {
@@ -59,10 +61,6 @@ type Finding struct {
 // symbolCitationRE captures the leading file, symbol name, and trailing
 // backtick span. Only that trailing span can be merged into the symbol citation.
 var symbolCitationRE = regexp.MustCompile("`([^`]+)`\\s+—\\s+`([^`]+)`.*?\\((`[^`]+:\\d+-\\d+`)\\)")
-
-// markdownLinkRE matches an inline Markdown link target. Only targets ending in
-// .md are checked; links to source files are left to the citation grammar.
-var markdownLinkRE = regexp.MustCompile(`\[[^\]]*\]\(([^()\s]+)\)`)
 
 // indexPage mirrors update.IndexPage, which verify cannot import.
 const indexPage = "index.md"
@@ -171,15 +169,6 @@ func VerifyPages(wikiDir string, idx index.Loaded, contents map[string][]byte) R
 	return report
 }
 
-// wikiOwnedPages are the fixed page paths the generator can produce. Together
-// with modules/*.md they bound what checkLinks may report.
-var wikiOwnedPages = map[string]struct{}{
-	indexPage:         {},
-	"quickstart.md":   {},
-	"source-map.md":   {},
-	"architecture.md": {},
-}
-
 // ValidatePageLinks checks links in a proposed fragment against the wiki paths
 // that will exist once the calling command commits its candidate pages.
 func ValidatePageLinks(page string, content []byte, known map[string]struct{}) error {
@@ -195,9 +184,9 @@ func ValidatePageLinks(page string, content []byte, known map[string]struct{}) e
 // ModuleLinkTargets returns the module paths referenced by a wiki page.
 func ModuleLinkTargets(page string, content []byte) []string {
 	var targets []string
-	for _, match := range markdownLinkRE.FindAllSubmatch(content, -1) {
-		if target := wikiLinkTarget(page, string(match[1])); strings.HasPrefix(target, "modules/") {
-			targets = append(targets, target)
+	for _, link := range markup.WikiLinks(page, string(content)) {
+		if strings.HasPrefix(link.Target, "modules/") {
+			targets = append(targets, link.Target)
 		}
 	}
 	return targets
@@ -209,31 +198,16 @@ func ModuleLinkTargets(page string, content []byte) []string {
 // verbatim, and those links point at repo files verify knows nothing about.
 func (report *Report) checkLinks(page string, content []byte, known map[string]struct{}) {
 	for i, line := range bytes.Split(content, []byte("\n")) {
-		for _, match := range markdownLinkRE.FindAllSubmatch(line, -1) {
-			resolved := wikiLinkTarget(page, string(match[1]))
-			if resolved == "" {
-				continue
-			}
-			if _, ok := known[resolved]; ok {
-				continue
-			}
-			if _, owned := wikiOwnedPages[resolved]; !owned && !strings.HasPrefix(resolved, "modules/") {
+		for _, link := range markup.WikiLinks(page, string(line)) {
+			if _, ok := known[link.Target]; ok {
 				continue
 			}
 			report.Errors = append(report.Errors, Finding{
-				Page: page, Line: i + 1, File: resolved, Severity: "error", Code: "link_unresolved",
+				Page: page, Line: i + 1, File: link.Target, Severity: "error", Code: "link_unresolved",
 				Message: "wiki-internal link does not resolve to a generated page",
 			})
 		}
 	}
-}
-
-func wikiLinkTarget(page, link string) string {
-	target, _, _ := strings.Cut(link, "#")
-	if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "/") || !strings.EqualFold(path.Ext(target), ".md") {
-		return ""
-	}
-	return path.Clean(path.Join(path.Dir(page), target))
 }
 
 // checkModuleIndex proves modules/ and index.md agree. The other direction — a
@@ -258,9 +232,8 @@ func (report *Report) checkModuleIndex(pages []string, contents map[string][]byt
 		return
 	}
 	listed := make(map[string]struct{})
-	for _, match := range markdownLinkRE.FindAllSubmatch(indexContent, -1) {
-		target, _, _ := strings.Cut(string(match[1]), "#")
-		listed[path.Clean(target)] = struct{}{}
+	for _, link := range markup.WikiLinks(indexPage, string(indexContent)) {
+		listed[link.Target] = struct{}{}
 	}
 	for _, page := range modulePages {
 		if _, ok := listed[page]; ok {
@@ -286,7 +259,9 @@ func (report *Report) checkModuleIndex(pages []string, contents map[string][]byt
 //     identifiers — are deliberately NOT citations.
 func ParseMarkdown(page string, content []byte) []Citation {
 	var citations []Citation
+	content = []byte(markup.UnwrapCitations(string(content)))
 	lines := bytes.Split(content, []byte("\n"))
+	offset := 0
 	for i, line := range lines {
 		lineNo := i + 1
 		covered := make([][2]int, 0)
@@ -296,8 +271,13 @@ func ParseMarkdown(page string, content []byte) []Citation {
 			rangeRaw := string(line[match[6]+1 : match[7]-1])
 			citation, independentRange := parseSymbolCitation(page, lineNo, fileRaw, symbol, rangeRaw)
 			citation.Raw = string(line[match[0]:match[1]])
+			span := [2]int{offset + match[6], offset + match[7]}
+			if citation.MismatchedRangeFile == "" {
+				citation.Span = span
+			}
 			citations = append(citations, citation)
 			if independentRange.File != "" {
+				independentRange.Span = span
 				citations = append(citations, independentRange)
 			}
 			covered = append(covered, [2]int{match[6], match[7]})
@@ -313,8 +293,10 @@ func ParseMarkdown(page string, content []byte) []Citation {
 				continue
 			}
 			citation.Raw = raw
+			citation.Span = [2]int{offset + span[0], offset + span[1]}
 			citations = append(citations, citation)
 		}
+		offset += len(line) + 1
 	}
 	return citations
 }
@@ -354,7 +336,7 @@ func parseFileCode(page string, line int, raw string) (Citation, bool) {
 
 func parseFileRef(raw string) (string, int, int, bool) {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.ContainsAny(raw, " \t\r\n*?[]{}") || strings.HasPrefix(raw, "/") {
+	if raw == "" || strings.ContainsAny(raw, "\t\r\n*?{}") || strings.HasPrefix(raw, "/") {
 		return "", 0, 0, false
 	}
 	file := raw

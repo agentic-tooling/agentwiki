@@ -26,22 +26,23 @@ type PageCandidate struct {
 }
 
 type candidateOptions struct {
-	Root            string
-	BaseDir         string
-	IndexDir        string
-	WikiDir         string
-	Config          config.Config
-	Version         string
-	Index           index.Loaded
-	Selection       modules.Selection
-	RenderOpts      render.PageOptions
-	Pages           []string
-	KnownPages      map[string]struct{}
-	PreviousProse   map[string]*update.ModuleProse
-	RegenerateProse map[string]bool
-	Harness         harness.Harness
-	Model           string
-	Timeout         time.Duration
+	Root               string
+	BaseDir            string
+	IndexDir           string
+	WikiDir            string
+	Config             config.Config
+	Version            string
+	Index              index.Loaded
+	Selection          modules.Selection
+	RenderOpts         render.PageOptions
+	Pages              []string
+	KnownPages         map[string]struct{}
+	PreviousProse      map[string]*update.ModuleProse
+	RelinkArchitecture *PageCandidate
+	RegenerateProse    map[string]bool
+	Harness            harness.Harness
+	Model              string
+	Timeout            time.Duration
 }
 
 type harnessAudit struct {
@@ -60,13 +61,26 @@ func buildCandidates(ctx context.Context, opts candidateOptions) ([]PageCandidat
 	sort.Strings(pages)
 	candidates := make([]PageCandidate, 0, len(pages))
 	audit := &harnessAudit{}
-	if containsString(pages, ArchitecturePage) {
-		candidate, pageAudit, err := buildArchitectureCandidate(ctx, opts)
-		audit.merge(pageAudit)
-		if err != nil {
+	links, err := opts.Config.Links.Resolve()
+	if err != nil {
+		return nil, audit, err
+	}
+	if links.Style == config.LinkGitHub {
+		if _, err := render.PageLinks("", opts.WikiDir, IndexPage, index.Head(opts.Index.Git), links); err != nil {
 			return nil, audit, err
 		}
-		candidates = append(candidates, candidate)
+	}
+	if containsString(pages, ArchitecturePage) {
+		if opts.RelinkArchitecture != nil {
+			candidates = append(candidates, *opts.RelinkArchitecture)
+		} else {
+			candidate, pageAudit, err := buildArchitectureCandidate(ctx, opts)
+			audit.merge(pageAudit)
+			if err != nil {
+				return nil, audit, err
+			}
+			candidates = append(candidates, candidate)
+		}
 		opts.RenderOpts.HasArchitecture = true
 	}
 	var modulePages []string
@@ -99,7 +113,63 @@ func buildCandidates(ctx context.Context, opts candidateOptions) ([]PageCandidat
 		return nil, audit, err
 	}
 	candidates = append(candidates, moduleCandidates...)
+	for i := range candidates {
+		if err := applyPageLinks(&candidates[i], opts.WikiDir, index.Head(opts.Index.Git), links); err != nil {
+			return nil, audit, err
+		}
+	}
 	return candidates, audit, nil
+}
+
+func applyPageLinks(candidate *PageCandidate, wikiDir, currentHead string, links config.Links) error {
+	dependency := &candidate.Dependency
+	if links.Style == "" && dependency.Links.Style == "" {
+		return nil
+	}
+	if dependency.SourceInputHash != "" {
+		dependency.InputHash = dependency.SourceInputHash
+		dependency.SourceInputHash = ""
+	}
+	restoredSource := dependency.SourceMarkdown != ""
+	if restoredSource {
+		candidate.Markdown = dependency.SourceMarkdown
+		dependency.SourceMarkdown = ""
+	}
+	var pinnedHead string
+	if links.Style == config.LinkGitHub {
+		if dependency.SourceHead == "" {
+			dependency.SourceHead = currentHead
+		}
+		pinnedHead = dependency.SourceHead
+	}
+	markdown := candidate.Markdown
+	if links.Style != "" || !restoredSource {
+		var err error
+		markdown, err = render.PageLinks(markdown, wikiDir, candidate.Name, pinnedHead, links)
+		if err != nil {
+			return err
+		}
+	}
+	if links.Style != "" {
+		if candidate.Name == ArchitecturePage {
+			dependency.SourceMarkdown = candidate.Markdown
+		}
+		sourceInputHash := dependency.InputHash
+		inputHash, err := update.HashJSON(struct {
+			Source string
+			Links  config.Links
+			Head   string
+		}{Source: sourceInputHash, Links: links, Head: pinnedHead})
+		if err != nil {
+			return err
+		}
+		dependency.SourceInputHash = sourceInputHash
+		dependency.InputHash = inputHash
+	}
+	dependency.Links = links
+	dependency.OutputHash = update.HashBytes([]byte(markdown))
+	candidate.Markdown = markdown
+	return nil
 }
 
 func (audit *harnessAudit) merge(other *harnessAudit) {

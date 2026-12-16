@@ -93,7 +93,7 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		baseDependencies = opts.Dependencies
 		managed = managedModulePageHashes(baseDependencies)
 	} else {
-		managed, err = recoverModulePageHashes(baseDir, opts.Plan.IndexHashBefore, virtualPages, moduleOpts, renderOpts)
+		managed, err = recoverModulePageHashes(baseDir, opts.Plan.IndexHashBefore, virtualPages, cfg, renderOpts)
 		if err != nil {
 			return UpdateResult{}, err
 		}
@@ -108,10 +108,15 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	pages := make([]string, 0, len(opts.Plan.Pages))
 	regenerate := make(map[string]bool, len(opts.Plan.Pages))
 	previousProse := make(map[string]*update.ModuleProse, len(baseDependencies.Pages))
+	var previousArchitecture update.PageDependency
 	for _, dependency := range baseDependencies.Pages {
 		previousProse[dependency.Page] = dependency.Prose
+		if dependency.Page == ArchitecturePage {
+			previousArchitecture = dependency
+		}
 	}
 	var retired []string
+	var relinkArchitecture *PageCandidate
 	for _, pagePlan := range opts.Plan.Pages {
 		if isModulePage(pagePlan.Page) && !slices.Contains(selectedPages, pagePlan.Page) {
 			retired = append(retired, pagePlan.Page)
@@ -119,6 +124,13 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		}
 		pages = append(pages, pagePlan.Page)
 		regenerate[pagePlan.Page] = pagePlan.RegenerateProse
+		if pagePlan.Page == ArchitecturePage && pagePlan.RelinkOnly {
+			content, exists := virtualPages[ArchitecturePage]
+			if !exists || update.HashBytes(content) != previousArchitecture.OutputHash {
+				return UpdateResult{}, errors.New("architecture.md changed after planning its link update")
+			}
+			relinkArchitecture = &PageCandidate{Name: ArchitecturePage, Markdown: string(content), Dependency: previousArchitecture}
+		}
 	}
 	for _, page := range removedPages {
 		if !slices.Contains(retired, page) {
@@ -131,7 +143,8 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		Config: cfg, Index: proposed, Selection: selection,
 		RenderOpts: renderOpts,
 		Pages:      pages, KnownPages: candidatePageSet(virtualPages, pages), PreviousProse: previousProse, RegenerateProse: regenerate,
-		Harness: opts.Harness, Model: opts.Model, Timeout: opts.Timeout,
+		RelinkArchitecture: relinkArchitecture,
+		Harness:            opts.Harness, Model: opts.Model, Timeout: opts.Timeout,
 	})
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
@@ -179,7 +192,9 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		// The plan proved retained pages were unaffected. Advance their
 		// dependency baseline alongside regenerated pages.
 		dependency.IndexHash = stageState.IndexHash
-		dependency.SourceHead = sourceHead
+		if dependency.Links.Style != config.LinkGitHub {
+			dependency.SourceHead = sourceHead
+		}
 	}
 	dependencyHash, err := update.DependencyHash(merged)
 	if err != nil {

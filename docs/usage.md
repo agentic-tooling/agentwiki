@@ -416,6 +416,32 @@ This distinction matters:
 Strict mode exits nonzero when errors are present. Warnings are reported but do
 not make strict verification fail.
 
+## Choose citation links
+
+Set `links.style` in the wiki configuration to match where you read the pages.
+
+| Style | Destination |
+| --- | --- |
+| `none` | Backtick citations as plain code, the default for existing configs. |
+| `relative` | Source files relative to each wiki page, with line anchors. |
+| `github` | A repository `blob` URL pinned to the source head recorded for that page. |
+| `obsidian` | Source wikilinks for a vault rooted at the repository. Citation labels carry the line range. |
+
+For GitHub links, set `links.repo_url` to the repository's HTTP(S) web URL and
+generate from a checkout with a recorded Git commit.
+
+```yaml
+links:
+  style: github
+  repo_url: https://github.com/owner/repo
+```
+
+All styles preserve the citation text checked by `verify --strict`. The
+Obsidian style also uses wikilinks between generated pages. After changing
+`links.style` or the active GitHub repository URL, `update --plan` reports
+`links_style_changed`. A link-only update reuses existing harness prose, and
+pages outside an update keep their existing GitHub pins.
+
 ## Configuration
 
 Initialization creates `.agentwiki/config.yaml`:
@@ -439,6 +465,9 @@ modules:
   max_pages: 40
   include_unexported: false
   max_prompt_bytes: 60000
+links:
+  style: "none"
+  repo_url: ""
 ```
 
 The `modules` block controls which directories get their own page:

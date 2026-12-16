@@ -137,6 +137,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		CurrentHarness:    cfg.Harness,
 		CurrentModel:      cfg.Model,
 		ModuleOptions:     wiki.ModuleOptions(cfg),
+		Links:             cfg.Links,
 	}
 	if dependencyErr == nil {
 		planOptions.Dependencies = dependencies.Pages
@@ -305,7 +306,7 @@ func applySuccessfulStateFallback(baseDir string, dependencies update.Dependency
 func plannedHarnessPages(plan update.Plan) map[string]bool {
 	pages := make(map[string]bool)
 	for _, planned := range plan.Pages {
-		if planned.Page == wiki.ArchitecturePage || planned.RegenerateProse {
+		if (planned.Page == wiki.ArchitecturePage && !planned.RelinkOnly) || planned.RegenerateProse {
 			pages[planned.Page] = true
 		}
 	}

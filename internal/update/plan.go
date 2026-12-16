@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 )
@@ -34,6 +35,7 @@ type PagePlan struct {
 	Page            string   `json:"page"`
 	Reasons         []Reason `json:"reasons"`
 	RegenerateProse bool     `json:"regenerate_prose,omitempty"`
+	RelinkOnly      bool     `json:"relink_only,omitempty"`
 }
 
 type Plan struct {
@@ -61,9 +63,14 @@ type PlanOptions struct {
 	CurrentPageOutputs      map[string]string
 	ArchitectureModuleLinks []string
 	ModuleOptions           modules.Options
+	Links                   config.Links
 }
 
 func BuildPlan(opts PlanOptions) (Plan, error) {
+	links, err := opts.Links.Resolve()
+	if err != nil {
+		return Plan{}, err
+	}
 	before, err := index.SnapshotHash(opts.Previous.Snapshot())
 	if err != nil {
 		return Plan{}, err
@@ -124,8 +131,13 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 		for _, dependency := range opts.Dependencies {
 			known[dependency.Page] = struct{}{}
 			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentModel, opts.CurrentPageOutputs, before, index.Head(opts.Previous.Git), graph, proseNeeded[dependency.Page], missingLinks[dependency.Page])
+			if dependency.Links != links {
+				reasons = append(reasons, Reason{Code: "links_style_changed", Input: links.StyleOrDefault()})
+				sortReasons(reasons)
+			}
 			if len(reasons) > 0 {
-				plan.Pages = append(plan.Pages, PagePlan{Page: dependency.Page, Reasons: reasons})
+				relinkOnly := dependency.Page == "architecture.md" && len(reasons) == 1 && reasons[0].Code == "links_style_changed"
+				plan.Pages = append(plan.Pages, PagePlan{Page: dependency.Page, Reasons: reasons, RelinkOnly: relinkOnly})
 			}
 		}
 		// A module page (or index.md on a wiki generated before module pages
@@ -429,7 +441,7 @@ func pageReasons(dependency PageDependency, changes []Change, generators map[str
 	if dependency.IndexHash != currentIndexHash {
 		add("dependency_index_changed", currentIndexHash)
 	}
-	if dependency.SourceHead != "" && currentSourceHead != "" && dependency.SourceHead != currentSourceHead {
+	if dependency.Links.Style != config.LinkGitHub && dependency.SourceHead != "" && currentSourceHead != "" && dependency.SourceHead != currentSourceHead {
 		add("source_head_changed", currentSourceHead)
 	}
 	if outputs != nil {
@@ -443,13 +455,17 @@ func pageReasons(dependency PageDependency, changes []Change, generators map[str
 	for _, reason := range reasons {
 		result = append(result, reason)
 	}
+	sortReasons(result)
+	return result
+}
+
+func sortReasons(result []Reason) {
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].Code != result[j].Code {
 			return result[i].Code < result[j].Code
 		}
 		return result[i].Input < result[j].Input
 	})
-	return result
 }
 
 // Existing architecture prose only relies on source evidence it cites. New

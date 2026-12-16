@@ -110,7 +110,7 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 	}
 	managed := managedModulePageHashes(previous)
 	if errors.Is(err, os.ErrNotExist) {
-		managed, err = recoverModulePageHashes(baseDir, idx.State.IndexHash, present, moduleOpts, renderOpts)
+		managed, err = recoverModulePageHashes(baseDir, idx.State.IndexHash, present, cfg, renderOpts)
 		if err != nil {
 			return GenerateResult{}, err
 		}

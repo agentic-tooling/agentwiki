@@ -177,7 +177,12 @@ esac
 printf '%s %s\n' "$page" "$purpose" >> "$AGENTWIKI_MODULE_CALLS"
 case "$page" in
   architecture.md)
-    printf '%b\n' '# Architecture' '' 'Overview of \140main.go:1-3\140.'
+    printf '%s\n' '# Architecture' ''
+    if [ "$AGENTWIKI_ARCHITECTURE_LINK" = 'yes' ]; then
+      printf '%b\n' 'Overview of [\140main.go:1-3\140](https://example.org/source).'
+    else
+      printf '%b\n' 'Overview of \140main.go:1-3\140.'
+    fi
     if [ "$AGENTWIKI_MODULE_MODE" = 'link-b' ]; then
       printf '%s\n' '' '[Module B](modules/b.md)'
     fi ;;
