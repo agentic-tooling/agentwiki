@@ -56,19 +56,20 @@ type Plan struct {
 }
 
 type PlanOptions struct {
-	Previous                index.Loaded
-	Current                 index.Snapshot
-	Dependencies            []PageDependency
-	FallbackPages           []string
-	FallbackReason          string
-	CurrentGenerators       map[string]string
-	CurrentHarness          string
-	CurrentModel            string
-	CurrentPageOutputs      map[string]string
-	ArchitectureModuleLinks []string
-	ModuleOptions           modules.Options
-	Links                   config.Links
-	DiagramOptions          *config.Diagrams
+	Previous                     index.Loaded
+	Current                      index.Snapshot
+	Dependencies                 []PageDependency
+	FallbackPages                []string
+	FallbackReason               string
+	CurrentGenerators            map[string]string
+	CurrentHarness               string
+	CurrentModel                 string
+	CurrentPageOutputs           map[string]string
+	ArchitectureModuleLinks      []string
+	ArchitectureSectionInputHash string
+	ModuleOptions                modules.Options
+	Links                        config.Links
+	DiagramOptions               *config.Diagrams
 }
 
 func BuildPlan(opts PlanOptions) (Plan, error) {
@@ -143,6 +144,15 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 			}
 			known[dependency.Page] = struct{}{}
 			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentModel, opts.CurrentPageOutputs, before, index.Head(opts.Previous.Git), graph, proseNeeded[dependency.Page], missingLinks[dependency.Page])
+			if dependency.Page == "architecture.md" && opts.ArchitectureSectionInputHash != "" {
+				sourceHash := dependency.SourceInputHash
+				if sourceHash == "" {
+					sourceHash = dependency.InputHash
+				}
+				if sourceHash != opts.ArchitectureSectionInputHash {
+					reasons = append(reasons, Reason{Code: "section_evidence_changed", Input: dependency.Page})
+				}
+			}
 			if dependency.Links != links {
 				reasons = append(reasons, Reason{Code: "links_style_changed", Input: links.StyleOrDefault()})
 			}

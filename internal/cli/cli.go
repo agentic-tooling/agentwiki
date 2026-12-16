@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -148,6 +149,14 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if dependencyErr == nil {
 		planOptions.Dependencies = dependencies.Pages
+		if cfg.ArchitectureStrategy == config.ArchitectureSectioned &&
+			slices.ContainsFunc(dependencies.Pages, func(page update.PageDependency) bool { return page.Page == wiki.ArchitecturePage }) {
+			planOptions.ArchitectureSectionInputHash, err = wiki.SectionedArchitectureInputHash(current, cfg.Harness, cfg.Model)
+			if err != nil {
+				_, _ = fmt.Fprintf(stderr, "%s: hash architecture prompts: %v\n", commandName, err)
+				return 1
+			}
+		}
 		planOptions.CurrentPageOutputs, planOptions.ArchitectureModuleLinks, err = currentPageOutputs(baseDir, dependencies.Pages)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: read current page outputs: %v\n", commandName, err)
@@ -616,7 +625,10 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 				return 1
 			}
 		}
-		if !*dryRun && !*noRender && cfg.ResolvedDiagrams().RendersImages() {
+		architectureSelected, _ := path.Match(*pagesPattern, wiki.ArchitecturePage)
+		sectioned := cfg.ArchitectureStrategy == config.ArchitectureSectioned && selectedHarness != "none" &&
+			(*pagesPattern == "" || architectureSelected)
+		if !*dryRun && (sectioned || (!*noRender && cfg.ResolvedDiagrams().RendersImages())) {
 			genOpts.Snapshot = &snapshot
 		} else {
 			baseDir := filepath.Join(root, filepath.FromSlash(cfg.WikiDir))

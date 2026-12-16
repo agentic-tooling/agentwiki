@@ -18,6 +18,8 @@ const (
 	LegacyWikiDir         = ".personalwiki"
 	DefaultHarnessTimeout = 5 * time.Minute
 	MaxHarnessTimeout     = time.Hour
+	ArchitectureSingle    = "single"
+	ArchitectureSectioned = "sectioned"
 
 	defaultModuleMinSymbols   = 5
 	defaultModuleMaxDepth     = 3
@@ -38,18 +40,19 @@ type Modules struct {
 
 // Config is the project-level AgentWiki configuration.
 type Config struct {
-	WikiDir            string
-	Harness            string
-	Model              string
-	HarnessTimeout     time.Duration
-	HarnessConcurrency int
-	NoAgentFiles       bool
-	MaxFileBytes       int64
-	Include            []string
-	Exclude            []string
-	Modules            Modules
-	Links              Links
-	Diagrams           *Diagrams
+	WikiDir              string
+	Harness              string
+	Model                string
+	HarnessTimeout       time.Duration
+	HarnessConcurrency   int
+	ArchitectureStrategy string
+	NoAgentFiles         bool
+	MaxFileBytes         int64
+	Include              []string
+	Exclude              []string
+	Modules              Modules
+	Links                Links
+	Diagrams             *Diagrams
 }
 
 // InitOptions controls config initialization.
@@ -61,17 +64,18 @@ type InitOptions struct {
 func Default() Config {
 	diagrams := (Diagrams{Enabled: true}).WithDefaults()
 	return Config{
-		WikiDir:            DefaultWikiDir,
-		Harness:            "none",
-		HarnessTimeout:     DefaultHarnessTimeout,
-		HarnessConcurrency: DefaultHarnessConcurrency,
-		NoAgentFiles:       false,
-		MaxFileBytes:       defaultMaxFileBytes,
-		Include:            []string{"**/*"},
-		Exclude:            []string{".git/**", DefaultWikiDir + "/**", LegacyWikiDir + "/**"},
-		Modules:            defaultModules(),
-		Links:              Links{Style: LinkNone},
-		Diagrams:           &diagrams,
+		WikiDir:              DefaultWikiDir,
+		Harness:              "none",
+		HarnessTimeout:       DefaultHarnessTimeout,
+		HarnessConcurrency:   DefaultHarnessConcurrency,
+		ArchitectureStrategy: ArchitectureSingle,
+		NoAgentFiles:         false,
+		MaxFileBytes:         defaultMaxFileBytes,
+		Include:              []string{"**/*"},
+		Exclude:              []string{".git/**", DefaultWikiDir + "/**", LegacyWikiDir + "/**"},
+		Modules:              defaultModules(),
+		Links:                Links{Style: LinkNone},
+		Diagrams:             &diagrams,
 	}
 }
 
@@ -115,6 +119,10 @@ func Write(path string, cfg Config) error {
 	if _, err := cfg.Links.Resolve(); err != nil {
 		return err
 	}
+	strategy, err := resolveArchitectureStrategy(cfg.ArchitectureStrategy)
+	if err != nil {
+		return err
+	}
 	diagrams := cfg.ResolvedDiagrams()
 	if err := diagrams.validate(); err != nil {
 		return err
@@ -141,6 +149,9 @@ func Write(path string, cfg Config) error {
 		concurrency = DefaultHarnessConcurrency
 	}
 	fmt.Fprintf(w, "harness_concurrency: %d\n", concurrency)
+	if _, err := fmt.Fprintf(w, "architecture_strategy: %s\n", quoteYAMLString(strategy)); err != nil {
+		return err
+	}
 	fmt.Fprintf(w, "no_agent_files: %t\n", cfg.NoAgentFiles)
 	fmt.Fprintf(w, "max_file_bytes: %d\n", cfg.MaxFileBytes)
 	writeList(w, "include", cfg.Include)
@@ -258,6 +269,15 @@ func Load(path string) (Config, error) {
 				return Config{}, fmt.Errorf("harness_concurrency: %w", err)
 			}
 			cfg.HarnessConcurrency = parsed
+		case "architecture_strategy":
+			strategy, err := parseYAMLString(value)
+			if err != nil {
+				return Config{}, err
+			}
+			cfg.ArchitectureStrategy, err = resolveArchitectureStrategy(strategy)
+			if err != nil {
+				return Config{}, err
+			}
 		case "no_agent_files":
 			parsed, err := strconv.ParseBool(value)
 			if err != nil {
@@ -299,6 +319,17 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func resolveArchitectureStrategy(strategy string) (string, error) {
+	switch strategy {
+	case "", ArchitectureSingle:
+		return ArchitectureSingle, nil
+	case ArchitectureSectioned:
+		return ArchitectureSectioned, nil
+	default:
+		return "", errors.New("architecture_strategy must be single or sectioned")
+	}
 }
 
 // parseModuleKey fills one key of the nested modules block.

@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	quickstartGenerator   = "quickstart/v2"
-	sourceMapGenerator    = "source-map/v1"
-	architectureGenerator = "architecture/v1"
-	indexGenerator        = "index/v3"
-	moduleGenerator       = "module/v1"
+	quickstartGenerator            = "quickstart/v2"
+	sourceMapGenerator             = "source-map/v1"
+	architectureGenerator          = "architecture/v1"
+	sectionedArchitectureGenerator = "architecture-sections/v1"
+	indexGenerator                 = "index/v3"
+	moduleGenerator                = "module/v1"
 )
 
 var (
@@ -35,7 +36,7 @@ func GeneratorVersions(snapshots []index.Snapshot, cfg config.Config) map[string
 	versions := map[string]string{
 		"quickstart.md":     quickstartGenerator,
 		"source-map.md":     sourceMapGenerator,
-		ArchitecturePage:    architectureGenerator,
+		ArchitecturePage:    architectureGeneratorFor(cfg),
 		IndexPage:           indexGenerator,
 		diagram.ImportsPath: diagramGenerator,
 	}
@@ -52,6 +53,13 @@ func GeneratorVersions(snapshots []index.Snapshot, cfg config.Config) map[string
 		}
 	}
 	return versions
+}
+
+func architectureGeneratorFor(cfg config.Config) string {
+	if cfg.ArchitectureStrategy == config.ArchitectureSectioned {
+		return sectionedArchitectureGenerator
+	}
+	return architectureGenerator
 }
 
 func buildPageDependency(idx index.Loaded, page, kind, generator, harnessName, model, effectiveModel, markdown string, inputs []string, inputMaterial any, includeSecretFiles bool) (update.PageDependency, error) {
@@ -80,12 +88,7 @@ func buildPageDependency(idx index.Loaded, page, kind, generator, harnessName, m
 
 func hashPageInputs(idx index.Loaded, generator, harnessName, model string, inputs []string, inputMaterial any) (string, error) {
 	if inputMaterial != nil {
-		return update.HashJSON(struct {
-			Generator string `json:"generator"`
-			Harness   string `json:"harness,omitempty"`
-			Model     string `json:"model,omitempty"`
-			Input     any    `json:"input"`
-		}{Generator: generator, Harness: harnessName, Model: model, Input: inputMaterial})
+		return hashPageInputMaterial(generator, harnessName, model, inputMaterial)
 	}
 	sections := make(map[string]any, len(inputs))
 	for _, input := range inputs {
@@ -120,6 +123,15 @@ func hashPageInputs(idx index.Loaded, generator, harnessName, model string, inpu
 		Model     string         `json:"model,omitempty"`
 		Sections  map[string]any `json:"sections"`
 	}{Generator: generator, Harness: harnessName, Model: model, Sections: sections})
+}
+
+func hashPageInputMaterial(generator, harnessName, model string, material any) (string, error) {
+	return update.HashJSON(struct {
+		Generator string `json:"generator"`
+		Harness   string `json:"harness,omitempty"`
+		Model     string `json:"model,omitempty"`
+		Input     any    `json:"input"`
+	}{Generator: generator, Harness: harnessName, Model: model, Input: material})
 }
 
 func dependencyFiles(idx index.Loaded, inputs []string, includeSecretFiles bool) []string {

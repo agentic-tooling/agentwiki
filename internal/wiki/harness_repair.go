@@ -37,13 +37,19 @@ func runHarnessWithRepair(ctx context.Context, h harness.Harness, request harnes
 	audit := &harnessAudit{attempts: []harnessAttemptAudit{attempt}}
 	if err != nil && (promptLimit == 0 || !errors.Is(err, harness.ErrEmptyMarkdown)) {
 		audit.attempts[0].err = err
+		audit.attempts[0].request.Validation = "not_run"
 		return harness.RunResult{}, audit, fmt.Errorf("%s harness: %w", h.Name(), err)
 	}
 	validationErr := validate(result.Markdown)
 	if validationErr == nil {
+		audit.attempts[0].request.Validation = "passed"
 		return result, audit, nil
 	}
 	audit.attempts[0].err = validationErr
+	audit.attempts[0].request.Validation = "failed"
+	if err := ctx.Err(); err != nil {
+		return harness.RunResult{}, audit, err
+	}
 	repair := request
 	if promptLimit > 0 {
 		// Verifier feedback and the original evidence fit the module limit
@@ -64,18 +70,34 @@ func runHarnessWithRepair(ctx context.Context, h harness.Harness, request harnes
 	audit.attempts = append(audit.attempts, repairAttempt)
 	if runErr != nil && (promptLimit == 0 || !errors.Is(runErr, harness.ErrEmptyMarkdown)) {
 		audit.attempts[1].err = runErr
+		audit.attempts[1].request.Validation = "not_run"
 		return harness.RunResult{}, audit, fmt.Errorf("%s harness repair: %w", h.Name(), runErr)
 	}
 	if err := validate(repaired.Markdown); err != nil {
 		audit.attempts[1].err = err
+		audit.attempts[1].request.Validation = "failed"
 		return harness.RunResult{}, audit, fmt.Errorf("%s harness repair failed strict validation after 1 repair attempt: %w", h.Name(), &invalidHarnessMarkdown{cause: err})
 	}
+	audit.attempts[1].request.Validation = "passed"
 	return repaired, audit, nil
 }
 
 func invokeHarnessAttempt(ctx context.Context, h harness.Harness, request harness.RunRequest) (harness.RunResult, harnessAttemptAudit, error) {
 	started := time.Now().UTC()
 	result, err := h.Generate(ctx, request)
+	if err != nil && request.Section != "" {
+		switch {
+		case errors.Is(err, context.Canceled):
+			err = context.Canceled
+		case errors.Is(err, context.DeadlineExceeded):
+			err = context.DeadlineExceeded
+		case errors.Is(err, harness.ErrEmptyMarkdown):
+			err = harness.ErrEmptyMarkdown
+		default:
+			err = errors.New("provider request failed")
+		}
+	}
+	result.Duration = time.Since(started)
 	if result.Harness == "" {
 		result.Harness = h.Name()
 	}
