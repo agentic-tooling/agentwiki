@@ -18,6 +18,17 @@ No README summary was found.
 
 - Every qualifying directory has its own page.
 
+## Dependency Diagram
+
+<!-- agentwiki:dependency-diagram -->
+
+```mermaid
+graph LR
+  m_src["src"]
+  m_src-lib["src/lib"]
+  m_src --> m_src-lib
+```
+
 ## Generation
 
 - Index hash: `598cdd995889b505e6acd4dceee5991325ffae44244d29a052dd59c17674ef29`

@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 )
@@ -15,9 +17,10 @@ import (
 // Page kinds that get module-scoped change detection instead of the generic
 // index-section matching.
 const (
-	KindIndex  = "index"
-	KindModule = "module"
-	IndexPage  = "index.md"
+	KindIndex   = "index"
+	KindModule  = "module"
+	KindDiagram = "diagram"
+	IndexPage   = "index.md"
 )
 
 type Change struct {
@@ -48,6 +51,7 @@ type Plan struct {
 	ChangedFiles    []string   `json:"changed_files"`
 	Changes         []Change   `json:"changes"`
 	Pages           []PagePlan `json:"pages"`
+	Diagrams        []PagePlan `json:"diagrams,omitempty"`
 	AlreadyCurrent  bool       `json:"already_current"`
 }
 
@@ -64,6 +68,7 @@ type PlanOptions struct {
 	ArchitectureModuleLinks []string
 	ModuleOptions           modules.Options
 	Links                   config.Links
+	DiagramOptions          *config.Diagrams
 }
 
 func BuildPlan(opts PlanOptions) (Plan, error) {
@@ -106,6 +111,8 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 	}
 
 	graph := buildModuleGraph(opts)
+	diagramReasons, diagramPlans := planDiagrams(opts, graph)
+	plan.Diagrams = diagramPlans
 	required := append([]string{IndexPage}, graph.current.Pages()...)
 	missingLinks := missingModuleLinks(graph.current, opts.Dependencies, opts.ArchitectureModuleLinks)
 	proseNeeded := plannedModuleProse(graph.current, opts.Dependencies, missingLinks, opts.CurrentHarness, opts.CurrentModel)
@@ -124,17 +131,27 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 			}
 		}
 		for _, page := range sortedUnique(pages) {
-			plan.Pages = append(plan.Pages, PagePlan{Page: page, Reasons: []Reason{{Code: opts.FallbackReason, Input: page}}})
+			if !diagram.IsPath(page) {
+				plan.Pages = append(plan.Pages, PagePlan{Page: page, Reasons: []Reason{{Code: opts.FallbackReason, Input: page}}})
+			}
 		}
 	} else {
 		known := make(map[string]struct{}, len(opts.Dependencies))
 		for _, dependency := range opts.Dependencies {
+			if dependency.Kind == KindDiagram {
+				continue
+			}
 			known[dependency.Page] = struct{}{}
 			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentModel, opts.CurrentPageOutputs, before, index.Head(opts.Previous.Git), graph, proseNeeded[dependency.Page], missingLinks[dependency.Page])
 			if dependency.Links != links {
 				reasons = append(reasons, Reason{Code: "links_style_changed", Input: links.StyleOrDefault()})
-				sortReasons(reasons)
 			}
+			for _, reason := range diagramReasons[dependency.Page] {
+				if !slices.Contains(reasons, reason) {
+					reasons = append(reasons, reason)
+				}
+			}
+			sortReasons(reasons)
 			if len(reasons) > 0 {
 				relinkOnly := dependency.Page == "architecture.md" && len(reasons) == 1 && reasons[0].Code == "links_style_changed"
 				plan.Pages = append(plan.Pages, PagePlan{Page: dependency.Page, Reasons: reasons, RelinkOnly: relinkOnly})
@@ -157,7 +174,7 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 	for i := range plan.Pages {
 		plan.Pages[i].RegenerateProse = proseNeeded[plan.Pages[i].Page]
 	}
-	plan.AlreadyCurrent = len(plan.Pages) == 0
+	plan.AlreadyCurrent = len(plan.Pages) == 0 && len(plan.Diagrams) == 0
 	return plan, nil
 }
 

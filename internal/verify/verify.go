@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/markup"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
@@ -87,7 +88,7 @@ func Run(opts Options) (Report, error) {
 		return Report{}, err
 	}
 
-	pages, err := markdownPages(wikiDir)
+	pages, err := wikiArtifacts(wikiDir)
 	if err != nil {
 		return Report{}, err
 	}
@@ -108,7 +109,9 @@ func Run(opts Options) (Report, error) {
 		contents[page] = content
 	}
 	report := VerifyPages(path.Join(cfg.WikiDir, "wiki"), idx, contents)
-	report.CheckModuleCitations(modules.Select(idx.Snapshot(), modules.OptionsForConfig(cfg)))
+	selection := modules.Select(idx.Snapshot(), modules.OptionsForConfig(cfg))
+	report.CheckModuleCitations(selection)
+	report.CheckDiagrams(diagram.Build(selection, idx.Imports, cfg.ResolvedDiagrams()), contents)
 	return report, nil
 }
 
@@ -138,7 +141,9 @@ func (report *Report) CheckModuleCitations(selection modules.Selection) {
 func VerifyPages(wikiDir string, idx index.Loaded, contents map[string][]byte) Report {
 	pages := make([]string, 0, len(contents))
 	for page := range contents {
-		pages = append(pages, page)
+		if !diagram.IsPath(page) {
+			pages = append(pages, page)
+		}
 	}
 	sort.Strings(pages)
 	report := Report{
@@ -529,7 +534,7 @@ func symbolRecords(symbols []index.SymbolRecord) map[string][]index.SymbolRecord
 	return records
 }
 
-func markdownPages(wikiDir string) ([]string, error) {
+func wikiArtifacts(wikiDir string) ([]string, error) {
 	var pages []string
 	rootInfo, err := os.Lstat(wikiDir)
 	if err != nil {
@@ -548,7 +553,12 @@ func markdownPages(wikiDir string) ([]string, error) {
 		if entry.IsDir() {
 			return nil
 		}
-		if strings.ToLower(filepath.Ext(entry.Name())) != ".md" {
+		rel, err := filepath.Rel(wikiDir, absPath)
+		if err != nil {
+			return err
+		}
+		name := filepath.ToSlash(rel)
+		if !strings.EqualFold(filepath.Ext(name), ".md") && !diagram.IsPath(name) {
 			return nil
 		}
 		info, err := entry.Info()
@@ -558,11 +568,7 @@ func markdownPages(wikiDir string) ([]string, error) {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("wiki path %s is not a regular file", absPath)
 		}
-		rel, err := filepath.Rel(wikiDir, absPath)
-		if err != nil {
-			return err
-		}
-		pages = append(pages, filepath.ToSlash(rel))
+		pages = append(pages, name)
 		return nil
 	})
 	if err != nil {

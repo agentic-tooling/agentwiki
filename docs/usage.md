@@ -442,6 +442,32 @@ Obsidian style also uses wikilinks between generated pages. After changing
 `links_style_changed`. A link-only update reuses existing harness prose, and
 pages outside an update keep their existing GitHub pins.
 
+## Dependency diagrams
+
+AgentWiki writes a repository import graph to `wiki/diagrams/imports.mmd` and
+one Mermaid neighborhood to `wiki/diagrams/modules/<slug>.mmd` per module.
+The index embeds the repository graph. Modules with an internal import edge
+embed their own one-hop graph. External imports appear in the Markdown tables.
+
+The default limit is 30 nodes per diagram. A large repository graph groups
+modules by top-level directory, then keeps the most connected directories and
+groups the rest under `other` if needed. A large module neighborhood keeps its
+dependencies before its dependents and groups omitted neighbors. The Mermaid
+text records each reduction.
+
+```yaml
+diagrams:
+  enabled: false
+  max_nodes: 30
+```
+
+Run `agentwiki update` after changing these settings. Disabling diagrams
+removes the generated embeds and their previously managed text files. A
+handwritten file at a generated path is reported as a conflict and preserved.
+`update --plan --json` lists affected `.mmd` paths under `diagrams`. Strict
+verification checks each sidecar and embed against the persisted import graph.
+Updating a diagram uses the index only.
+
 ## Configuration
 
 Initialization creates `.agentwiki/config.yaml`:
@@ -468,6 +494,9 @@ modules:
 links:
   style: "none"
   repo_url: ""
+diagrams:
+  enabled: true
+  max_nodes: 30
 ```
 
 The `modules` block controls which directories get their own page:

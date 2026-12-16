@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentic-tooling/agentwiki/internal/buildinfo"
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/render"
@@ -98,15 +99,24 @@ func recoverModulePageHashes(baseDir, indexHash string, present map[string][]byt
 	if err != nil {
 		return nil, err
 	}
-	matchRendered := func(page, markdown string) {
+	selection := modules.Select(previous.Snapshot(), ModuleOptions(cfg))
+	settings := cfg.ResolvedDiagrams()
+	settings.Enabled = true
+	diagrams := diagram.Build(selection, previous.Imports, settings)
+	matchPage := func(page, markdown string) {
 		match(page, update.HashBytes([]byte(markdown)))
+		if embed := diagrams.EmbedFor(page); embed != "" {
+			match(page, update.HashBytes([]byte(insertDiagram(page, markdown, embed))))
+		}
+	}
+	matchRendered := func(page, markdown string) {
+		matchPage(page, markdown)
 		if links.Style != "" {
 			if styled, err := render.PageLinks(markdown, cfg.WikiDir, page, index.Head(previous.Git), links); err == nil {
-				match(page, update.HashBytes([]byte(styled)))
+				matchPage(page, styled)
 			}
 		}
 	}
-	selection := modules.Select(previous.Snapshot(), ModuleOptions(cfg))
 	matchRendered(IndexPage, render.IndexMarkdown(previous, selection, renderOpts))
 	for _, module := range selection.Modules {
 		matchRendered(module.Page, render.ModuleMarkdown(previous, module, selection, renderOpts, ""))

@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/update"
@@ -32,14 +33,16 @@ var (
 // that stopped qualifying stays known long enough to be orphan-deleted.
 func GeneratorVersions(snapshots []index.Snapshot, cfg config.Config) map[string]string {
 	versions := map[string]string{
-		"quickstart.md":  quickstartGenerator,
-		"source-map.md":  sourceMapGenerator,
-		ArchitecturePage: architectureGenerator,
-		IndexPage:        indexGenerator,
+		"quickstart.md":     quickstartGenerator,
+		"source-map.md":     sourceMapGenerator,
+		ArchitecturePage:    architectureGenerator,
+		IndexPage:           indexGenerator,
+		diagram.ImportsPath: diagramGenerator,
 	}
 	for _, snapshot := range snapshots {
-		for _, page := range modules.Select(snapshot, ModuleOptions(cfg)).Pages() {
-			versions[page] = moduleGenerator
+		for _, module := range modules.Select(snapshot, ModuleOptions(cfg)).Modules {
+			versions[module.Page] = moduleGenerator
+			versions[diagram.ModulePath(module.Slug)] = diagramGenerator
 		}
 	}
 	return versions
