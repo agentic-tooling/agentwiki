@@ -23,10 +23,10 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           printf '%s\n' "$PR_TITLE" | go run ./scripts/release-policy validate-subject --pr-title
-      - name: Validate PR commit subjects
+      - name: Validate PR commit messages
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git log -z --format='%H%x00%s' --no-merges "$PR_BASE..$PR_HEAD" -- | go run ./scripts/release-policy validate-history
+          git log -z --format='%H%x00%P%x00%s%x00%B' "$PR_BASE..$PR_HEAD" -- | go run ./scripts/release-policy validate-history

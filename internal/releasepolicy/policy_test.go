@@ -22,16 +22,6 @@ func TestParseSubject_ValidSubjects(t *testing.T) {
 			want: Subject{Type: "fix", Scope: "cli", Description: "preserve stdin subjects"},
 		},
 		{
-			name: "breaking with scope",
-			raw:  "feat(release/api)!: change version selection",
-			want: Subject{Type: "feat", Scope: "release/api", Breaking: true, Description: "change version selection"},
-		},
-		{
-			name: "breaking without scope",
-			raw:  "refactor!: simplify policy",
-			want: Subject{Type: "refactor", Breaking: true, Description: "simplify policy"},
-		},
-		{
 			name: "supported no release type",
 			raw:  "docs: update release notes",
 			want: Subject{Type: "docs", Description: "update release notes"},
@@ -77,6 +67,8 @@ func TestValidatePRTitle_RejectsMergeAndBookkeeping(t *testing.T) {
 		"v0.0.1",
 		"release: v0.0.1",
 		"chore(release): v0.0.1",
+		"feat(api)!: change version selection",
+		"refactor!: simplify policy",
 	}
 	for _, title := range tests {
 		t.Run(title, func(t *testing.T) {
@@ -124,7 +116,6 @@ func TestClassifyHistorySubject_BumpMapping(t *testing.T) {
 		{"perf: speed up release policy", BumpPatch},
 		{"refactor: simplify release policy", BumpPatch},
 		{"revert: remove release policy change", BumpPatch},
-		{"docs!: document breaking workflow change", BumpMinor},
 		{"docs: explain release policy", BumpNone},
 		{"test: cover release policy", BumpNone},
 		{"ci: validate release policy", BumpNone},
@@ -176,18 +167,16 @@ func TestNextVersion(t *testing.T) {
 			wantBump:  BumpMinor,
 		},
 		{
-			name:      "breaking marker maps to minor",
-			latestTag: "v1.2.3",
+			name:      "breaking subject refuses a release",
+			latestTag: "v0.2.3",
 			subjects:  []string{"docs!: change supported workflow"},
-			wantTag:   "v1.3.0",
-			wantBump:  BumpMinor,
+			wantErr:   true,
 		},
 		{
-			name:      "major tag validates but is not automatically incremented",
+			name:      "historical major refuses a release",
 			latestTag: "v2.3.4",
-			subjects:  []string{"feat!: change release policy"},
-			wantTag:   "v2.4.0",
-			wantBump:  BumpMinor,
+			subjects:  []string{"feat: change release policy"},
+			wantErr:   true,
 		},
 		{
 			name:      "no release",
