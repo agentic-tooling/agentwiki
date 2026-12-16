@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,9 +13,11 @@ import (
 const projectUsage = `agentwiki project init [--docs DIR]
 agentwiki project add  [--docs DIR] ID
 agentwiki project show [--docs DIR] ID
+agentwiki project collect [--docs DIR] ID|PATH/TO/project.yaml
+agentwiki project verify [--docs DIR] [--draft RUN] [--live] [--json] ID
 `
 
-func runProject(args []string, stdout, stderr io.Writer) int {
+func runProject(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, projectUsage)
 		return 2
@@ -31,6 +34,8 @@ func runProject(args []string, stdout, stderr io.Writer) int {
 	case "init":
 		wantArgs = 0
 	case "add", "show":
+	case "collect", "verify":
+		return runProjectEvidence(ctx, command, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "project: unknown command %q\n\n%s", command, projectUsage)
 		return 2

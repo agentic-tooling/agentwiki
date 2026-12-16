@@ -36,6 +36,7 @@ each link resolves to the corresponding project review.
 | `projects/<id>/project.yaml` | Project name, source repository IDs, roles, and reviewed revision links |
 | `projects/<id>/review.md` | Approved project narrative and evidence references |
 | `projects/<id>/context.md` | Maintainer-owned facts about business purpose, deployment, and data storage |
+| `projects/<id>/evidence.yaml` | Approved snapshot of the selected citation evidence |
 | `projects/<id>/diagrams/` | Approved diagram sources and rendered assets |
 | `.agentwiki-local/<id>/bindings.yaml` | Ignored mapping from source repository IDs to local checkouts |
 | `.agentwiki-local/<id>/drafts/<run-id>/` | Ignored drafts and private run notes |
@@ -43,7 +44,7 @@ each link resolves to the corresponding project review.
 ## Describe the source repositories
 
 Edit each `project.yaml` to assign a stable ID to every relevant source
-repository. Use approved links that identify a specific reviewed revision.
+repository. Use approved HTTPS links ending in the full Git commit SHA.
 The same source repository can appear in more than one project.
 
 ```yaml
@@ -51,10 +52,10 @@ version: 1
 project: Invoicing
 repositories:
   - id: ledger
-    revision_url: https://example.invalid/ledger/tree/REVIEWED_REVISION
+    revision_url: https://example.invalid/ledger/tree/0123456789abcdef0123456789abcdef01234567
     role: Records invoice totals
   - id: api
-    revision_url: https://example.invalid/invoicing-api/tree/REVIEWED_REVISION
+    revision_url: https://example.invalid/invoicing-api/tree/89abcdef0123456789abcdef0123456789abcdef
     role: Accepts invoice submissions
 ```
 
@@ -74,15 +75,81 @@ needing the `api` checkout. Keep source indexes and generated single-repository
 wikis in the source checkouts' `.agentwiki` directories. `project show`
 reads the selected approved review without consulting either project's bindings.
 
-## Review and share changes
+## Collect and verify evidence
 
-Write attributed operational facts under named headings in `context.md`.
-In the review, refer to the relevant heading for a maintainer statement or
-cite a source using its repository ID and path, such as `api:submit.go:18-26`.
-If you include a portable evidence snapshot, keep it beside the review and
-limit it to approved repository IDs, revisions, hashes, and citation locations.
-Keep local paths, raw indexes, raw logs, and prompts in the ignored local area
-or in the source checkouts.
+Check out each pinned revision and make sure `git status` is clean. Keep local
+AgentWiki state ignored in each source repository. Run `agentwiki scan` in
+each source checkout to create or refresh its local index before collecting.
+Use a distinct checkout for every repository ID in the selected project.
+
+Use inline code spans in `review.md` for repository-qualified citations, such
+as `api:submit.go:18-26` or `ledger:README.md`. A single line can use
+`api:submit.go:18`. Add other approved citations for future drafts to the
+`evidence` list in `project.yaml`. Each `connections` entry must name known
+repository or resource endpoints and cite the evidence for that transfer.
+
+```yaml
+resources:
+  - id: queue
+    label: Invoice queue
+connections:
+  - from: api
+    to: queue
+    action: Publishes the approved invoice ID
+    evidence: ["api:submit.go:18-26"]
+evidence:
+  - "ledger:README.md"
+  - "owner:Deployment"
+```
+
+For an owner citation, add a unique heading in `context.md`, exactly one
+`Owner:` line identifying the maintainer or team, and a separate approved
+statement. Cite the heading as inline code, for example `owner:Deployment`.
+
+```markdown
+## Deployment
+
+Owner: Release team
+
+The invoicing service follows the team's weekly release schedule.
+```
+
+From the documentation root, collect into a fresh ignored draft. The command
+prints the snapshot path. Use the printed run ID for draft verification.
+
+```sh
+agentwiki project collect projects/invoicing/project.yaml
+agentwiki project verify --draft RUN_ID --live invoicing
+```
+
+`collect` checks the pinned commits and runs the source freshness checks used
+by `update --plan`. Cited files must match the raw bytes in their pinned Git
+blobs. If a Git filter or line-ending conversion changes those bytes, use a
+checkout that preserves the original bytes and rescan it. Collection leaves
+source files, source indexes, and approved project files untouched. The snapshot
+records repository IDs, commits, index hashes, selected file hashes and line
+ranges, eligible symbol names, and hashes of cited owner statements. It omits
+checkout locations, private remotes, raw indexes, raw source, and raw logs.
+
+After reviewing the draft and the cited claims, copy its `evidence.yaml` to
+`projects/invoicing/evidence.yaml` alongside the approved review. A docs-only
+clone can then run the first command below. Maintainers can run the second
+command to check live drift. Add `--json` for structured diagnostics.
+
+```sh
+agentwiki project verify invoicing
+agentwiki project verify --live invoicing
+```
+
+Without `--live`, the command checks the snapshot's integrity and its citations
+against the recorded evidence. It leaves live source drift unchecked. A live
+check reports inaccessible, dirty, or stale checkouts as unverified and returns
+a nonzero exit code. The snapshot checksum detects changes to the recorded
+data. The documentation repository's usual Git review establishes which
+snapshot is approved. A valid citation establishes a location and its recorded
+revision. Have a maintainer review whether that evidence supports the claim.
+
+## Review and share changes
 
 Save each draft in a fresh directory under `.agentwiki-local/<id>/drafts/`.
 After reviewing a draft, copy approved changes into `review.md` and the
