@@ -188,18 +188,22 @@ The container build uses the exact resolved source revision and passes the same
 labels include version, revision, created timestamp, source URL, and license.
 Provenance and SBOM generation are enabled in the pinned Docker build action.
 
-## Preview container retention
+## Container retention
 
-The GHCR Cleanup workflow runs on Mondays at 06:00 UTC. To inspect the plan
-sooner, select **Actions → GHCR Cleanup → Run workflow** on `main`. Both
-triggers run in preview mode and leave all package versions in place.
+The GHCR Cleanup workflow runs on Mondays at 06:00 UTC. The scheduled run
+keeps the ten newest tagged image digests and their referenced manifests.
+It removes older images and orphaned manifests. GitHub Release downloads
+and Git tags are independent of this cleanup.
+
+Select **Actions → GHCR Cleanup → Run workflow** on `main` to preview
+the plan. A manual run always leaves package versions in place.
 
 Review the ten newest tagged image digests in `ghcr.io/agentic-tooling/agentwiki`.
 Each release's version and revision tags share a digest. Compare the planned
 retentions with the platform and attestation manifests that those digests
 reference. Some of these manifests have no tag. If the preview marks a
-referenced manifest for deletion or reports validation errors, stop and
-investigate before enabling deletion in a separate reviewed change.
+referenced manifest for deletion or reports validation errors, disable
+the workflow and investigate before the next scheduled run.
 
 ## Rollback And Recovery
 
