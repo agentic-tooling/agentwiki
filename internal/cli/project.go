@@ -15,6 +15,9 @@ agentwiki project add  [--docs DIR] ID
 agentwiki project show [--docs DIR] ID
 agentwiki project collect [--docs DIR] ID|PATH/TO/project.yaml
 agentwiki project verify [--docs DIR] [--draft RUN] [--live] [--json] ID
+agentwiki project generate [--docs DIR] [--draft RUN] [--harness NAME] [--preview] [--model MODEL] [--timeout DURATION] [--max-prompt-bytes N] ID
+agentwiki project data-flow [--docs DIR] [--draft RUN] [--renderer PATH] [--puppeteer-config FILE] ID
+agentwiki project infrastructure [--docs DIR] [--draft RUN] [--local] [--renderer PATH] [--puppeteer-config FILE] ID
 agentwiki project export --docs DIR --output FILE.docx [--reference FILE.docx] ID
 `
 
@@ -37,6 +40,12 @@ func runProject(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	case "add", "show":
 	case "collect", "verify":
 		return runProjectEvidence(ctx, command, args[1:], stdout, stderr)
+	case "generate":
+		return runProjectGenerate(ctx, args[1:], stdout, stderr)
+	case "data-flow":
+		return runProjectDataFlow(ctx, args[1:], stdout, stderr)
+	case "infrastructure":
+		return runProjectInfrastructure(ctx, args[1:], stdout, stderr)
 	case "export":
 		return runProjectExport(ctx, args[1:], stdout, stderr)
 	default:

@@ -33,7 +33,7 @@ agentwiki generate  [--harness claude|codex|opencode|none] [--model MODEL] [--ti
 agentwiki verify    [--strict] [--json]
 agentwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
 agentwiki update [--plan] [--json] [--timeout DURATION]
-agentwiki project   init|add|show|collect|verify|export [--docs DIR] [ID]
+agentwiki project   init|add|show|collect|verify|generate|data-flow|infrastructure|export [--docs DIR] [ID]
 agentwiki version
 `
 

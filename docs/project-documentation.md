@@ -149,6 +149,184 @@ data. The documentation repository's usual Git review establishes which
 snapshot is approved. A valid citation establishes a location and its recorded
 revision. Have a maintainer review whether that evidence supports the claim.
 
+## Draft a review
+
+Generate an offline outline from the approved evidence snapshot, or pass the
+run ID printed by `collect` to work from a staged snapshot. Generation needs
+only the documentation workspace and works without source checkouts.
+
+```sh
+agentwiki project generate invoicing
+agentwiki project generate --draft COLLECTION_RUN invoicing
+```
+
+The outline uses attributed owner statements, declared component roles, and
+approved connections. It includes a numbered walkthrough, a revision appendix,
+and open questions for missing purpose, data, or deployment details.
+Each component role links to its definition in `project.yaml`. The walkthrough
+uses the source ranges or owner statements selected for each connection.
+
+To draft prose with an installed harness, preview the exact prompt first. The
+preview makes no harness request. Select `claude`, `codex`, or `opencode`
+explicitly and use the same budget and input run for generation. Run a harness
+only in an environment approved for these inputs.
+
+```sh
+agentwiki project generate --draft COLLECTION_RUN --harness codex --preview invoicing
+agentwiki project generate --draft COLLECTION_RUN --harness codex invoicing
+```
+
+The prompt contains approved owner statements, project relationships, and
+selected index locations and symbol names. It excludes checkout bindings,
+private revision URLs, source files, and raw indexes. It is limited to 24 KiB
+by default. Use `--max-prompt-bytes` to lower the budget and check the omission
+count in the preview. Use `--model` and `--timeout` for the selected harness.
+Generation rejects uncited paragraphs and out-of-packet citations. Deployment
+claims require a cited owner statement about deployment, releases, or infrastructure.
+
+Generation prints the path of a fresh ignored `review.md` draft with its matching
+`evidence.yaml`. The private `generation.json` records the generator, model
+when available, and input hashes. The draft reuses the project title and
+replaces only the content between `<!-- agentwiki:review:start -->` and
+`<!-- agentwiki:review:end -->`. Keep human-authored text and diagram sections
+outside those markers. The first run appends the proposed prose to an existing
+unmarked review and preserves the original wording.
+
+```sh
+agentwiki project verify --draft REVIEW_RUN invoicing
+git diff --no-index projects/invoicing/review.md .agentwiki-local/invoicing/drafts/REVIEW_RUN/review.md
+```
+
+## Draft a data-flow diagram
+
+Use the selected project's approved connections to stage a data-flow diagram
+and an accessible evidence table. Use `--draft` to continue from a collection
+or review run. Each arrow comes from a connection with recorded evidence.
+The table names the participants, transfer, data categories, trust boundaries,
+and evidence, including attribution for owner statements.
+
+Add optional `label` and `boundary` fields to a repository entry. A resource
+can specify `kind` (`actor`, `service`, `store`, or `queue`) and `boundary`.
+Boundary IDs refer to entries under `trust_boundaries`. Use `data_categories`
+on a connection to describe what moves and `data_flow_unknowns` for gaps to
+review. An unspecified boundary or data category stays unspecified. Collect
+fresh evidence after editing the project manifest.
+
+```yaml
+trust_boundaries:
+  - id: platform
+    label: Application platform
+resources:
+  - id: queue
+    label: Invoice queue
+    kind: queue
+    boundary: platform
+connections:
+  - from: api
+    to: queue
+    action: Publishes an invoice ID
+    data_categories: [Invoice identifier]
+    evidence: ["api:submit.go:18-26"]
+data_flow_unknowns:
+  - Which retention policy applies to queued invoices?
+```
+
+```sh
+agentwiki project data-flow invoicing
+agentwiki project data-flow --draft REVIEW_RUN invoicing
+```
+
+Both commands create a new ignored draft. The review contains a GitHub Mermaid
+block matching `diagrams/data-flow.mmd` and a readable Markdown table. Keep
+handwritten review and infrastructure sections outside the data-flow markers
+so regenerating the diagram preserves them.
+
+For Word export, review the diagram with a locally rendered PNG and its checksum
+record. Install Mermaid CLI separately, for example with
+`pnpm add --global @mermaid-js/mermaid-cli`. AgentWiki uses an installed
+renderer only when you pass `--renderer` and never installs one. Use
+`--puppeteer-config FILE` to select an existing local Chromium configuration.
+
+```sh
+agentwiki project data-flow --draft REVIEW_RUN --renderer mmdc invoicing
+```
+
+A successful render stages `diagrams/data-flow.png` and `diagrams/data-flow.json`
+alongside the Mermaid source. The JSON records hashes of both files and the
+Word caption. Review and promote the three files together with the new review
+section and its matching evidence snapshot. A requested renderer failure
+returns a nonzero exit status and prints the Mermaid and table draft path.
+The new draft contains no data-flow PNG or checksum record in that case.
+
+## Add reviewed infrastructure
+
+An infrastructure owner can contribute a diagram from a documentation-only
+clone. Choose aliases and relationships approved for the intended audience.
+Keep cloud inventory, provider identifiers, hostnames, network addresses, and
+credentials outside the shareable input. AgentWiki accepts the documented YAML
+fields below. Keep any raw notes in separate files that the command does not
+read. The input needs no cloud credentials or live production connection.
+
+Keep the reviewed input at `projects/<id>/infrastructure.yaml`. To prepare a
+proposed update before publishing it, use the same schema in the ignored
+`.agentwiki-local/<id>/infrastructure.yaml` and pass `--local`.
+
+```yaml
+version: 1
+owner: Platform operations
+reviewed_on: "2026-12-01"
+review_by: "2026-12-31"
+scope: Invoice service environments
+revisions:
+  api: "89abcdef0123456789abcdef0123456789abcdef"
+environments:
+  - id: staging
+    label: Staging
+    nodes:
+      - {id: api, kind: deployment, label: Invoice API}
+      - {id: runtime, kind: compute, label: Application runtime}
+    associations:
+      - from: api
+        to: runtime
+        relation: Runs on
+        evidence: ["attestation:runtime"]
+    statements:
+      - id: runtime
+        text: Staging runs the API on dedicated test compute.
+    unknowns:
+      - Does staging use the same retention policy as production?
+```
+
+Include a revision for every repository cited by an association. Use the
+same full commit hashes recorded in the project's evidence snapshot.
+Supported node kinds are `deployment`, `compute`, `network`, `storage`, and
+`managed-service`. Declare nodes and statements separately for each
+environment. An association can cite an `attestation:<id>` from its own
+environment or a repository-qualified source citation already in the project
+snapshot. The evidence table attributes owner statements and keeps source
+citations attached to each association.
+
+```sh
+agentwiki project infrastructure --draft DATA_FLOW_RUN invoicing
+agentwiki project infrastructure --draft DATA_FLOW_RUN --local invoicing
+```
+
+Each run stages a new review and replaces only its infrastructure section.
+When you pass `--draft`, the previous draft's approved application diagram
+files travel with the review. The `review_by` date uses UTC. Missing, expired,
+future-dated, or revision-stale input produces an explicit open question and
+omits the optional diagram. When promoting such a draft, retire any existing
+infrastructure source, image, and checksum record in the same documentation PR
+so Word export can omit the diagram.
+
+For fresh reviewed input, the draft contains the shareable `infrastructure.yaml`
+and `diagrams/infrastructure.mmd`, which matches the Mermaid block in the
+review. Add `--renderer mmdc` to use an installed local renderer. Its PNG and
+`diagrams/infrastructure.json` use the same checksum contract as the data-flow
+diagram. A requested renderer failure returns nonzero and leaves the Mermaid
+draft available. Review and promote the attestation, review section, and the
+diagram assets together through the documentation repository's usual review.
+
 ## Review and share changes
 
 Save each draft in a fresh directory under `.agentwiki-local/<id>/drafts/`.

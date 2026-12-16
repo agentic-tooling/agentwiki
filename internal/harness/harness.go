@@ -14,6 +14,8 @@ import (
 
 const defaultDetectTimeout = 10 * time.Second
 
+const ProjectReviewPurpose = "project-review"
+
 var ErrEmptyMarkdown = errors.New("empty markdown")
 
 type Harness interface {
