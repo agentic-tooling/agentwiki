@@ -76,11 +76,14 @@ func IndexMarkdown(idx index.Loaded, selection modules.Selection, opts PageOptio
 
 // ModuleMarkdown renders one module page. Every section is a pure function of
 // the index, the module, and the selection it belongs to.
-func ModuleMarkdown(idx index.Loaded, module modules.Module, selection modules.Selection, opts PageOptions) string {
+func ModuleMarkdown(idx index.Loaded, module modules.Module, selection modules.Selection, opts PageOptions, overview string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", moduleTitle(module.Dir))
 	b.WriteString("[Wiki index](../index.md)\n\n")
-	b.WriteString(OverviewPlaceholder + "\n\n")
+	if overview == "" {
+		overview = OverviewPlaceholder
+	}
+	b.WriteString(overview + "\n\n")
 
 	b.WriteString("## Files\n\n")
 	if len(module.Files) == 0 {

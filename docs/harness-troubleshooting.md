@@ -1,9 +1,10 @@
 # Harness Troubleshooting
 
 AgentWiki records harness invocations under the active state directory's
-`runs/` directory. Use the troubleshooting script when a harness-generated
-`architecture.md` page fails, needs repair, or behaves differently from an
-interactive CLI run.
+`runs/` directory. Use the troubleshooting script when an architecture page or
+module overview fails, needs repair, or behaves differently from an interactive
+CLI run. Individual `result.json` files flag truncated module prompts and
+discarded overviews.
 
 ## Inspect Existing Runs
 

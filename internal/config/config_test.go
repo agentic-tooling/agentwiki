@@ -198,11 +198,13 @@ func TestLoadModulesBlockAndLegacyDefaults(t *testing.T) {
 	content := strings.Join([]string{
 		`wiki_dir: ".agentwiki"`,
 		`harness: "none"`,
+		`harness_concurrency: 3`,
 		`modules:`,
 		`  min_symbols: 9`,
 		`  max_depth: 1`,
 		`  max_pages: 7`,
 		`  include_unexported: true`,
+		`  max_prompt_bytes: 12000`,
 		`exclude:`,
 		`  - ".git/**"`,
 		``,
@@ -214,9 +216,12 @@ func TestLoadModulesBlockAndLegacyDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Modules{MinSymbols: 9, MaxDepth: 1, MaxPages: 7, IncludeUnexported: true}
+	want := Modules{MinSymbols: 9, MaxDepth: 1, MaxPages: 7, IncludeUnexported: true, MaxPromptBytes: 12_000}
 	if cfg.Modules != want {
 		t.Fatalf("Modules = %#v, want %#v", cfg.Modules, want)
+	}
+	if cfg.HarnessConcurrency != 3 {
+		t.Fatalf("HarnessConcurrency = %d, want 3", cfg.HarnessConcurrency)
 	}
 	if !reflect.DeepEqual(cfg.Exclude, []string{".git/**"}) {
 		t.Fatalf("Exclude = %#v, want the list after the modules block", cfg.Exclude)
@@ -238,7 +243,7 @@ func TestLoadModulesBlockAndLegacyDefaults(t *testing.T) {
 // An explicit 0 asks for something the selector cannot do, so it is an error
 // rather than a silent fall back to the default.
 func TestLoadRejectsZeroModuleThresholds(t *testing.T) {
-	for _, key := range []string{"min_symbols", "max_depth", "max_pages"} {
+	for _, key := range []string{"min_symbols", "max_depth", "max_pages", "max_prompt_bytes"} {
 		t.Run(key, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
 			content := "wiki_dir: \".agentwiki\"\nharness: \"none\"\nmodules:\n  " + key + ": 0\n"

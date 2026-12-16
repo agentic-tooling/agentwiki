@@ -14,6 +14,8 @@ import (
 
 const defaultDetectTimeout = 10 * time.Second
 
+var ErrEmptyMarkdown = errors.New("empty markdown")
+
 type Harness interface {
 	Name() string
 	Detect(ctx context.Context) (Info, error)
@@ -28,16 +30,18 @@ type Info struct {
 }
 
 type RunRequest struct {
-	RepoRoot    string
-	WorkDir     string
-	IndexDir    string
-	Page        string
-	Prompt      string
-	AuditPrompt string
-	Model       string
-	Timeout     time.Duration
-	Purpose     string
-	Attempt     int
+	RepoRoot        string
+	WorkDir         string
+	IndexDir        string
+	Page            string
+	Prompt          string
+	AuditPrompt     string
+	Model           string
+	Timeout         time.Duration
+	Purpose         string
+	Attempt         int
+	PromptTruncated bool
+	ProseDiscarded  bool
 }
 
 type RunResult struct {
@@ -121,27 +125,29 @@ func exitCode(err error) int {
 }
 
 type RunRecord struct {
-	Harness        string    `json:"harness"`
-	Page           string    `json:"page"`
-	Purpose        string    `json:"purpose,omitempty"`
-	Attempt        int       `json:"attempt,omitempty"`
-	IndexDir       string    `json:"index_dir"`
-	Command        string    `json:"command,omitempty"`
-	Args           []string  `json:"args,omitempty"`
-	Env            []string  `json:"env,omitempty"`
-	RequestedModel string    `json:"requested_model,omitempty"`
-	EffectiveModel string    `json:"effective_model,omitempty"`
-	Timeout        string    `json:"timeout,omitempty"`
-	ExitCode       int       `json:"exit_code"`
-	Stdout         string    `json:"stdout"`
-	StdoutBytes    int       `json:"stdout_bytes"`
-	Stderr         string    `json:"stderr"`
-	StderrBytes    int       `json:"stderr_bytes"`
-	Raw            string    `json:"raw"`
-	RawBytes       int       `json:"raw_bytes"`
-	Markdown       string    `json:"markdown"`
-	Error          string    `json:"error,omitempty"`
-	Started        time.Time `json:"started_at"`
+	Harness         string    `json:"harness"`
+	Page            string    `json:"page"`
+	Purpose         string    `json:"purpose,omitempty"`
+	Attempt         int       `json:"attempt,omitempty"`
+	PromptTruncated bool      `json:"prompt_truncated,omitempty"`
+	ProseDiscarded  bool      `json:"prose_discarded,omitempty"`
+	IndexDir        string    `json:"index_dir"`
+	Command         string    `json:"command,omitempty"`
+	Args            []string  `json:"args,omitempty"`
+	Env             []string  `json:"env,omitempty"`
+	RequestedModel  string    `json:"requested_model,omitempty"`
+	EffectiveModel  string    `json:"effective_model,omitempty"`
+	Timeout         string    `json:"timeout,omitempty"`
+	ExitCode        int       `json:"exit_code"`
+	Stdout          string    `json:"stdout"`
+	StdoutBytes     int       `json:"stdout_bytes"`
+	Stderr          string    `json:"stderr"`
+	StderrBytes     int       `json:"stderr_bytes"`
+	Raw             string    `json:"raw"`
+	RawBytes        int       `json:"raw_bytes"`
+	Markdown        string    `json:"markdown"`
+	Error           string    `json:"error,omitempty"`
+	Started         time.Time `json:"started_at"`
 }
 
 func WriteRun(baseDir string, req RunRequest, result RunResult, runErr error, started time.Time) (string, error) {
@@ -164,26 +170,28 @@ func WriteRun(baseDir string, req RunRequest, result RunResult, runErr error, st
 		return "", fmt.Errorf("write run prompt: %w", err)
 	}
 	record := RunRecord{
-		Harness:        result.Harness,
-		Page:           req.Page,
-		Purpose:        req.Purpose,
-		Attempt:        req.Attempt,
-		IndexDir:       filepath.ToSlash(req.IndexDir),
-		Command:        result.Command,
-		Args:           result.Args,
-		Env:            result.Env,
-		RequestedModel: req.Model,
-		EffectiveModel: result.EffectiveModel,
-		Timeout:        durationString(req.Timeout),
-		ExitCode:       result.ExitCode,
-		Stdout:         redacted(result.Stdout),
-		StdoutBytes:    len(result.Stdout),
-		Stderr:         redacted(result.Stderr),
-		StderrBytes:    len(result.Stderr),
-		Raw:            redacted(result.Raw),
-		RawBytes:       len(result.Raw),
-		Markdown:       result.Markdown,
-		Started:        started.UTC(),
+		Harness:         result.Harness,
+		Page:            req.Page,
+		Purpose:         req.Purpose,
+		Attempt:         req.Attempt,
+		PromptTruncated: req.PromptTruncated,
+		ProseDiscarded:  req.ProseDiscarded,
+		IndexDir:        filepath.ToSlash(req.IndexDir),
+		Command:         result.Command,
+		Args:            result.Args,
+		Env:             result.Env,
+		RequestedModel:  req.Model,
+		EffectiveModel:  result.EffectiveModel,
+		Timeout:         durationString(req.Timeout),
+		ExitCode:        result.ExitCode,
+		Stdout:          redacted(result.Stdout),
+		StdoutBytes:     len(result.Stdout),
+		Stderr:          redacted(result.Stderr),
+		StderrBytes:     len(result.Stderr),
+		Raw:             redacted(result.Raw),
+		RawBytes:        len(result.Raw),
+		Markdown:        result.Markdown,
+		Started:         started.UTC(),
 	}
 	if runErr != nil {
 		record.Error = runErr.Error()

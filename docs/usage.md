@@ -56,15 +56,15 @@ agentwiki verify --strict
 This is the shortest complete workflow:
 
 - `init --harness opencode` saves OpenCode as the default generator.
-- `generate` scans the repository and writes `quickstart.md`, `source-map.md`,
-  and the harness-generated `architecture.md`.
+- `generate` scans the repository and writes the wiki index, quickstart, source
+  map, module pages, and harness-generated architecture and module overviews.
 - `agents install --target codex` adds repository instructions that direct
   future Codex sessions to the wiki and index before broad source exploration.
 - `verify --strict` confirms that every generated citation resolves against the
   persisted index.
 
 The harness and instruction target have different jobs and do not need to
-match. The harness generates `architecture.md`; the target selects which future
+match. The harness generates prose for the wiki. The target selects which future
 agent sessions receive repository guidance. Codex and OpenCode both use
 `AGENTS.md`, while Claude uses `CLAUDE.md`.
 
@@ -117,21 +117,42 @@ directories by symbol count keep their pages, the rest fold into their nearest
 qualifying ancestor, and anything with no qualifying ancestor is listed under
 "Other Source" in `index.md`.
 
-Each module page carries a fixed overview placeholder (prose lands in a later
-release), a files table, an exported symbols table, "Depends On" and "Depended
+Each module page carries a harness-generated overview or a fixed placeholder,
+a files table, an exported symbols table, "Depends On" and "Depended
 On By" lists, and the routes defined in that module. Unexported symbols appear
 only inside a collapsed block, and only when `modules.include_unexported` is
 true. The index derives "exported" from Go-style capitalization, so a module
 where nothing is marked exported (a TypeScript package, for example) lists all
 of its symbols in the main table.
 
-These pages are pure functions of the persisted index, so repeated runs over an
-unchanged index produce identical bytes. `update --plan` regenerates a module
-page only when a file in that module changed (`module_files_changed`), the
-module's file set changed (`module_membership_changed`), or an import edge
-touching it changed (`import_edges_changed`). `verify --strict` additionally
-checks that every wiki-internal Markdown link resolves and that `index.md` and
-`modules/` list the same pages.
+The tables and links are deterministic. `update --plan` reports module file,
+membership, import, rendering, and prose changes separately. `verify --strict`
+checks that citations stay within their module, every wiki-internal Markdown
+link resolves, and `index.md` and `modules/` list the same pages.
+
+## Generate module overviews
+
+Each module overview uses a separate harness request with the repository
+summary and that module's own files, symbols, imports, and routes. The response
+must use module-local citations and stay below heading level 2. AgentWiki
+retries invalid Markdown once. If the repair also fails validation, AgentWiki
+writes the deterministic page with its overview placeholder.
+
+```sh
+agentwiki generate --pages 'modules/*.md' --json
+agentwiki generate --pages 'modules/internal-cli.md' --no-prose
+```
+
+Quote the `--pages` glob so your shell leaves it for AgentWiki. Patterns match
+project wiki paths, and `*` matches within a path segment. Generate the full
+wiki first so scoped generation can preserve and verify its existing links.
+`--no-prose` uses deterministic generation on the selected pages and leaves any
+existing `architecture.md` in place.
+
+`generate` exits 0 when all selected pages verify, 2 when at least one module
+overview was discarded, and 1 when generation or verification fails. JSON
+output reports `pages_written`, `prose_discarded`, and `diagrams_rendered`.
+A JSON dry run reports `pages_planned`.
 
 ## Generate an architecture page
 
@@ -284,8 +305,8 @@ The timeout uses Go duration syntax such as `30s`, `2m30s`, or `10m`. Empty,
 malformed, zero, negative, and greater-than-`1h` values are rejected before
 harness detection or invocation.
 
-The timeout applies to each harness invocation only. If the first
-`architecture.md` draft fails strict validation, repair is a second invocation
+The timeout applies to each harness invocation only. If the first architecture
+or module draft fails strict validation, repair is a second invocation
 with the same timeout, so a two-attempt generation can spend up to roughly twice
 the configured timeout in harness execution. Timeout failures are treated as
 process failures and do not trigger repair. Harness detection remains separate
@@ -345,6 +366,14 @@ the new artifacts to the configured wiki directory. It does not create a Git
 commit. It preserves byte-identical pages and writes nothing when the wiki is
 already current.
 
+If a module's file paths and hashes stay the same, update reuses its overview
+while refreshing affected tables and import lists. If an overview links to a
+retired module page, update regenerates the overview with the configured harness
+or writes the placeholder when the harness is disabled. A new file in one
+module requires one module request. Architecture can require a separate request if
+its cited source changes, a linked module page is removed, its harness or
+model changes, or its output or dependency metadata needs recovery.
+
 Use JSON output in scripts:
 
 ```sh
@@ -395,6 +424,7 @@ Initialization creates `.agentwiki/config.yaml`:
 wiki_dir: ".agentwiki"
 harness: "none"
 harness_timeout: "5m0s"
+harness_concurrency: 1
 no_agent_files: false
 max_file_bytes: 500000
 include:
@@ -408,6 +438,7 @@ modules:
   max_depth: 3
   max_pages: 40
   include_unexported: false
+  max_prompt_bytes: 60000
 ```
 
 The `modules` block controls which directories get their own page:
@@ -415,8 +446,11 @@ The `modules` block controls which directories get their own page:
 depth ceiling below the repo root, `max_pages` the cap on generated module
 pages, and `include_unexported` whether unexported symbols appear in a
 collapsed block. A config file written before these keys existed keeps working
-and uses the defaults above; the three numeric keys must be greater than zero
-when present.
+and uses the defaults above. Numeric keys must be greater than zero when
+present. `max_prompt_bytes` limits each module request in bytes. Over-budget
+prompts prefer exported symbols and trim evidence in a stable order. Run audits
+record prompt truncation and discarded module prose. `harness_concurrency`
+controls how many module requests can overlap after the architecture request.
 
 Use `--wiki-dir` during initialization to select another project-relative
 artifact directory:

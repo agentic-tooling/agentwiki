@@ -112,7 +112,7 @@ func (h Claude) runner() CommandRunner {
 func ParseClaudeMarkdown(stdout string) (string, string, error) {
 	raw := strings.TrimSpace(stdout)
 	if raw == "" {
-		return "", "", errors.New("empty Claude output")
+		return "", "", fmt.Errorf("empty Claude output: %w", ErrEmptyMarkdown)
 	}
 	var envelope claudeEnvelope
 	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
@@ -126,7 +126,7 @@ func ParseClaudeMarkdown(stdout string) (string, string, error) {
 	}
 	markdown := envelope.Markdown()
 	if strings.TrimSpace(markdown) == "" {
-		return "", "", errors.New("Claude JSON envelope did not contain markdown result")
+		return "", "", fmt.Errorf("Claude JSON envelope did not contain markdown result: %w", ErrEmptyMarkdown)
 	}
 	return StripMarkdownFence(markdown), envelope.Model, nil
 }

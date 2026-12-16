@@ -21,23 +21,7 @@ const IndexPage = update.IndexPage
 // ModuleOptions resolves the modules.* config block, treating an unset
 // (zero) threshold as "use the default" so older config files keep working.
 func ModuleOptions(cfg config.Config) modules.Options {
-	defaults := config.Default().Modules
-	resolved := cfg.Modules
-	if resolved.MinSymbols == 0 {
-		resolved.MinSymbols = defaults.MinSymbols
-	}
-	if resolved.MaxDepth == 0 {
-		resolved.MaxDepth = defaults.MaxDepth
-	}
-	if resolved.MaxPages == 0 {
-		resolved.MaxPages = defaults.MaxPages
-	}
-	return modules.Options{
-		MinSymbols:        resolved.MinSymbols,
-		MaxDepth:          resolved.MaxDepth,
-		MaxPages:          resolved.MaxPages,
-		IncludeUnexported: resolved.IncludeUnexported,
-	}
+	return modules.OptionsForConfig(cfg)
 }
 
 func pageOptions(cfg config.Config, version string, hasArchitecture bool) render.PageOptions {
@@ -49,27 +33,6 @@ func pageOptions(cfg config.Config, version string, hasArchitecture bool) render
 		HasArchitecture:   hasArchitecture,
 		Version:           version,
 	}
-}
-
-// buildModulePages renders index.md plus one page per module, with the matching
-// dependency records.
-func buildModulePages(idx index.Loaded, selection modules.Selection, moduleOpts modules.Options, opts render.PageOptions) (map[string]string, []update.PageDependency, error) {
-	pages := map[string]string{IndexPage: render.IndexMarkdown(idx, selection, opts)}
-	indexDependency, err := buildIndexDependency(idx, moduleOpts, pages[IndexPage])
-	if err != nil {
-		return nil, nil, err
-	}
-	dependencies := []update.PageDependency{indexDependency}
-	for _, module := range selection.Modules {
-		markdown := render.ModuleMarkdown(idx, module, selection, opts)
-		pages[module.Page] = markdown
-		dependency, err := buildModuleDependency(idx, module, opts, markdown)
-		if err != nil {
-			return nil, nil, err
-		}
-		dependencies = append(dependencies, dependency)
-	}
-	return pages, dependencies, nil
 }
 
 func buildIndexDependency(idx index.Loaded, moduleOpts modules.Options, markdown string) (update.PageDependency, error) {
@@ -134,7 +97,7 @@ func recoverModulePageHashes(baseDir, indexHash string, present map[string][]byt
 	selection := modules.Select(previous.Snapshot(), moduleOpts)
 	match(IndexPage, update.HashBytes([]byte(render.IndexMarkdown(previous, selection, renderOpts))))
 	for _, module := range selection.Modules {
-		match(module.Page, update.HashBytes([]byte(render.ModuleMarkdown(previous, module, selection, renderOpts))))
+		match(module.Page, update.HashBytes([]byte(render.ModuleMarkdown(previous, module, selection, renderOpts, ""))))
 	}
 	return managed, nil
 }
