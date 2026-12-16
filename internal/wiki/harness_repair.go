@@ -9,19 +9,25 @@ import (
 
 	"github.com/agentic-tooling/agentwiki/internal/harness"
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
 
 const redactedInvalidDraft = "[redacted: prior invalid harness draft is not persisted]"
 
-func runValidatedHarness(ctx context.Context, h harness.Harness, request harness.RunRequest, idx index.Loaded) (harness.RunResult, *harnessAudit, error) {
+func runValidatedHarness(ctx context.Context, h harness.Harness, request harness.RunRequest, idx index.Loaded, knownPages map[string]struct{}) (harness.RunResult, *harnessAudit, error) {
 	return runHarnessWithRepair(ctx, h, request, func(markdown string) error {
-		return validateHarnessMarkdown(request.Page, markdown, idx)
+		if err := validateHarnessMarkdown(request.Page, markdown, idx); err != nil {
+			return err
+		}
+		return verify.ValidatePageImages(request.Page, []byte(markdown), knownPages)
 	}, 0)
 }
 
-type invalidHarnessMarkdown struct{ error }
+type invalidHarnessMarkdown struct{ cause error }
 
-func (err *invalidHarnessMarkdown) Unwrap() error { return err.error }
+func (err *invalidHarnessMarkdown) Error() string { return err.cause.Error() }
+
+func (err *invalidHarnessMarkdown) Unwrap() error { return err.cause }
 
 func runHarnessWithRepair(ctx context.Context, h harness.Harness, request harness.RunRequest, validate func(string) error, promptLimit int) (harness.RunResult, *harnessAudit, error) {
 	initial := request
@@ -62,7 +68,7 @@ func runHarnessWithRepair(ctx context.Context, h harness.Harness, request harnes
 	}
 	if err := validate(repaired.Markdown); err != nil {
 		audit.attempts[1].err = err
-		return harness.RunResult{}, audit, fmt.Errorf("%s harness repair failed strict validation after 1 repair attempt: %w", h.Name(), &invalidHarnessMarkdown{err})
+		return harness.RunResult{}, audit, fmt.Errorf("%s harness repair failed strict validation after 1 repair attempt: %w", h.Name(), &invalidHarnessMarkdown{cause: err})
 	}
 	return repaired, audit, nil
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/markup"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 )
 
@@ -25,7 +26,7 @@ const OverviewPlaceholder = "_No overview prose yet. Run `agentwiki generate --h
 func IndexMarkdown(idx index.Loaded, selection modules.Selection, opts PageOptions) string {
 	var b strings.Builder
 	b.WriteString("# Wiki Index\n\n")
-	if summary := strings.TrimSpace(idx.Repo.ReadmeSummary); summary != "" {
+	if summary := markup.WithoutImages(idx.Repo.ReadmeSummary); summary != "" {
 		b.WriteString(summary + "\n\n")
 	} else {
 		b.WriteString("No README summary was found.\n\n")

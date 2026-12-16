@@ -24,6 +24,13 @@ func PreflightDiagramPaths(opts GenerateOptions, snapshot index.Snapshot) error 
 			names[diagram.ModulePath(module.Slug)] = true
 		}
 	}
+	if settings := opts.Config.ResolvedDiagrams(); settings.RendersImages() && !opts.Render.NoRender {
+		for name := range names {
+			if diagram.IsPath(name) {
+				names[diagram.ImagePath(name, settings.Format)] = true
+			}
+		}
+	}
 	if state, err := update.LoadDependencies(baseDir); err == nil {
 		for _, dependency := range state.Pages {
 			if dependency.Kind == update.KindDiagram {
@@ -49,6 +56,9 @@ func matchesDiagram(pattern, name string) (bool, error) {
 	if matched, err := matchesPage(pattern, name); matched || err != nil {
 		return matched, err
 	}
+	if diagram.IsImagePath(name) {
+		return matchesDiagram(pattern, diagram.TextPath(name))
+	}
 	return matchesPage(pattern, diagram.OwnerPage(name))
 }
 
@@ -58,7 +68,7 @@ func matchesDiagram(pattern, name string) (bool, error) {
 func checkDiagramPaths(baseDir string, names []string) error {
 	entries := make(map[string]map[string]bool)
 	for _, name := range names {
-		if !diagram.IsPath(name) {
+		if !diagram.IsArtifactPath(name) {
 			continue
 		}
 		parent := baseDir

@@ -501,7 +501,7 @@ func TestRunValidatedHarnessOversizedRepairPromptFailsWithoutRepairCall(t *testi
 		Timeout:  0,
 	}
 
-	_, _, err := runValidatedHarness(context.Background(), fake, req, validatorIndex())
+	_, _, err := runValidatedHarness(context.Background(), fake, req, validatorIndex(), nil)
 	if err == nil || !strings.Contains(err.Error(), "repair prompt is") {
 		t.Fatalf("runValidatedHarness error = %v, want oversized repair prompt failure", err)
 	}

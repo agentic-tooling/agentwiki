@@ -30,8 +30,8 @@ func safeWikiPath(wikiDir, name string) (string, error) {
 	if clean == "." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || clean == ".." {
 		return "", fmt.Errorf("wiki page %q escapes wiki directory", name)
 	}
-	if strings.ToLower(filepath.Ext(clean)) != ".md" && !diagram.IsPath(filepath.ToSlash(clean)) {
-		return "", fmt.Errorf("wiki artifact %q must be a Markdown page or generated Mermaid path", name)
+	if strings.ToLower(filepath.Ext(clean)) != ".md" && !diagram.IsArtifactPath(filepath.ToSlash(clean)) {
+		return "", fmt.Errorf("wiki artifact %q must be a Markdown page or generated diagram path", name)
 	}
 	return filepath.Join(wikiDir, clean), nil
 }

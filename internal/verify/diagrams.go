@@ -35,7 +35,18 @@ func (report *Report) CheckDiagrams(expected diagram.Set, contents map[string][]
 		content := contents[page]
 		found := bytes.Count(content, []byte(diagram.Section))
 		wanted := expected.EmbedFor(page)
-		if (wanted == "" && found != 0) || (wanted != "" && (found != 1 || !bytes.Contains(content, []byte(wanted)))) {
+		matches := bytes.Contains(content, []byte(wanted))
+		if wanted != "" && !matches {
+			name := diagram.ImportsPath
+			if page != diagram.IndexPage {
+				name = diagram.ModulePath(strings.TrimSuffix(strings.TrimPrefix(page, "modules/"), ".md"))
+			}
+			for _, format := range []string{"svg", "png"} {
+				embed := expected.RenderedEmbedFor(page, diagram.ImagePath(name, format))
+				matches = matches || bytes.Contains(content, []byte(embed))
+			}
+		}
+		if (wanted == "" && found != 0) || (wanted != "" && (found != 1 || !matches)) {
 			report.Errors = append(report.Errors, Finding{Page: page, Line: 1, Severity: "error", Code: "diagram_embed_mismatch", Message: "embedded Mermaid does not match the indexed import graph"})
 		}
 	}

@@ -30,13 +30,15 @@ type HarnessOptions struct {
 	Harness      harness.Harness
 	Model        string
 	Timeout      time.Duration
+	Render       RenderOptions
+	Snapshot     *index.Snapshot
 }
 
 func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, error) {
 	if opts.Harness == nil {
 		return GenerateResult{}, errors.New("harness is required")
 	}
-	return generateWiki(ctx, GenerateOptions{Root: opts.Root, Config: opts.Config, DryRun: opts.DryRun, PagesPattern: opts.PagesPattern}, opts.Harness, opts.Model, opts.Timeout)
+	return generateWiki(ctx, GenerateOptions{Root: opts.Root, Config: opts.Config, DryRun: opts.DryRun, PagesPattern: opts.PagesPattern, Render: opts.Render, Snapshot: opts.Snapshot}, opts.Harness, opts.Model, opts.Timeout)
 }
 
 func ArchitecturePrompt(idx index.Loaded) string {

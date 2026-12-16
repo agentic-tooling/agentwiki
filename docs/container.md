@@ -25,7 +25,7 @@ just container-build
 
 The Dockerfile uses exact patch-level base tags:
 
-- builder: `golang:1.25.12-bookworm`
+- builder: `golang:1.27.5-bookworm`
 - runtime: `debian:12.14-slim`
 
 If Docker cannot pull one of those tags, treat it as an availability problem and
