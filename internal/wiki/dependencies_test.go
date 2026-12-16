@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/scanner"
 	"github.com/agentic-tooling/agentwiki/internal/update"
@@ -25,7 +26,7 @@ func TestGenerateNoneWritesDeterministicPageDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Pages) != 3 || state.Pages[0].Page != "index.md" || state.Pages[1].Page != "quickstart.md" || state.Pages[2].Page != "source-map.md" {
+	if len(state.Pages) != 4 || state.Pages[0].Page != diagram.ImportsPath || state.Pages[1].Page != "index.md" || state.Pages[2].Page != "quickstart.md" || state.Pages[3].Page != "source-map.md" {
 		t.Fatalf("pages = %#v, want deterministic page records", state.Pages)
 	}
 	for _, dependency := range state.Pages {
@@ -36,7 +37,7 @@ func TestGenerateNoneWritesDeterministicPageDependencies(t *testing.T) {
 		if dependency.InputHash == "" || dependency.OutputHash != update.HashBytes(page) {
 			t.Fatalf("dependency = %#v, want deterministic hashes", dependency)
 		}
-		if !containsString(dependency.Files, "main.go") {
+		if dependency.Kind != update.KindDiagram && !containsString(dependency.Files, "main.go") {
 			t.Fatalf("dependency = %#v, want main.go", dependency)
 		}
 	}
@@ -69,8 +70,8 @@ func TestGenerateHarnessMergesCitationsAndOmitsSecretPromptFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Pages) != 4 {
-		t.Fatalf("pages = %#v, want four merged page records", state.Pages)
+	if len(state.Pages) != 5 {
+		t.Fatalf("pages = %#v, want four page records and one diagram", state.Pages)
 	}
 	architecture := dependencyByPage(t, state, ArchitecturePage)
 	if architecture.Kind != "harness" || architecture.Harness != "fake" || architecture.Generator != architectureGenerator {
@@ -233,8 +234,8 @@ func TestGenerateHarnessRollsBackWhenSuccessRunCannotBeRecorded(t *testing.T) {
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	if len(state.Pages) != 3 {
-		t.Fatalf("dependency pages = %#v, want only deterministic pages after architecture rollback", state.Pages)
+	if len(state.Pages) != 4 {
+		t.Fatalf("dependency pages = %#v, want deterministic pages and diagram after architecture rollback", state.Pages)
 	}
 	for _, page := range []string{"quickstart.md", "source-map.md"} {
 		if _, statErr := os.Stat(filepath.Join(baseDir, "wiki", page)); statErr != nil {

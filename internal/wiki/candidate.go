@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/harness"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
@@ -34,6 +35,7 @@ type candidateOptions struct {
 	Version            string
 	Index              index.Loaded
 	Selection          modules.Selection
+	Diagrams           diagram.Set
 	RenderOpts         render.PageOptions
 	Pages              []string
 	KnownPages         map[string]struct{}
@@ -115,6 +117,9 @@ func buildCandidates(ctx context.Context, opts candidateOptions) ([]PageCandidat
 	candidates = append(candidates, moduleCandidates...)
 	for i := range candidates {
 		if err := applyPageLinks(&candidates[i], opts.WikiDir, index.Head(opts.Index.Git), links); err != nil {
+			return nil, audit, err
+		}
+		if err := embedDiagram(&candidates[i], opts.Diagrams); err != nil {
 			return nil, audit, err
 		}
 	}
@@ -244,6 +249,8 @@ func buildIndexCandidate(opts candidateOptions) (PageCandidate, error) {
 	if err != nil {
 		return PageCandidate{}, err
 	}
+	diagrams := opts.Config.ResolvedDiagrams()
+	dependency.DiagramOptions = &diagrams
 	return PageCandidate{Name: IndexPage, Markdown: markdown, Dependency: dependency}, nil
 }
 

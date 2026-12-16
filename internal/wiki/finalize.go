@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -44,6 +45,9 @@ func commitPagesAndDependencies(baseDir string, pages map[string]string, depende
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	if err := checkDiagramPaths(baseDir, slices.Concat(names, removals)); err != nil {
+		return nil, err
+	}
 
 	snapshots := make([]fileSnapshot, 0, len(names)+1)
 	for _, name := range names {
@@ -131,6 +135,9 @@ func rollbackAfter(cause error, rollback func() error) error {
 }
 
 func commitStagedUpdate(baseDir, stageDir string, candidates []PageCandidate, changedPages, removals []string, dependencies update.DependencyState) (func() error, error) {
+	if err := checkDiagramPaths(baseDir, slices.Concat(changedPages, removals)); err != nil {
+		return nil, err
+	}
 	stagedFiles := make(map[string][]byte, len(stagedIndexFiles))
 	targets := make([]string, 0, len(stagedIndexFiles)+len(changedPages)+2)
 	for _, name := range stagedIndexFiles {

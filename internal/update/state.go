@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 )
 
@@ -58,6 +59,7 @@ type PageDependency struct {
 	Symbols         []SymbolDependency   `json:"symbols,omitempty"`
 	Citations       []CitationDependency `json:"citations,omitempty"`
 	ModuleOptions   *modules.Options     `json:"module_options,omitempty"`
+	DiagramOptions  *config.Diagrams     `json:"diagram_options,omitempty"`
 	Prose           *ModuleProse         `json:"prose,omitempty"`
 	InputHash       string               `json:"input_hash"`
 	SourceInputHash string               `json:"source_input_hash,omitempty"`
@@ -225,6 +227,9 @@ func canonicalizeDependencies(state *DependencyState) error {
 		seen[page.Page] = struct{}{}
 		if page.Kind == "" || page.Generator == "" || page.IndexHash == "" || page.InputHash == "" || page.OutputHash == "" {
 			return fmt.Errorf("page dependency %s is missing required metadata", page.Page)
+		}
+		if page.Kind == KindDiagram && !diagram.IsPath(page.Page) {
+			return fmt.Errorf("invalid diagram dependency path %s", page.Page)
 		}
 		if page.Prose != nil && (page.Kind != KindModule || page.Prose.InputHash == "" || page.Prose.Harness == "" ||
 			(page.Prose.Markdown == "") == (page.Prose.Discarded == "")) {

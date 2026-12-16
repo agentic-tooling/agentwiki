@@ -7,10 +7,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/harness"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
@@ -29,6 +31,7 @@ type GenerateOptions struct {
 
 type GenerateResult struct {
 	Pages            []string       `json:"pages_written"`
+	DiagramsWritten  []string       `json:"diagrams_written"`
 	ProseDiscarded   []ProseDiscard `json:"prose_discarded"`
 	DiagramsRendered []string       `json:"diagrams_rendered"`
 }
@@ -62,11 +65,12 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 	}
 	moduleOpts := ModuleOptions(cfg)
 	selection := modules.Select(idx.Snapshot(), moduleOpts)
+	diagrams := diagram.Build(selection, idx.Imports, cfg.ResolvedDiagrams())
 	names := append([]string{IndexPage, "quickstart.md", "source-map.md"}, selection.Pages()...)
 	if selected != nil {
 		names = append(names, ArchitecturePage)
 	}
-	var pages []string
+	pages := []string{}
 	for _, name := range names {
 		matches, err := matchesPage(opts.PagesPattern, name)
 		if err != nil {
@@ -76,11 +80,21 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 			pages = append(pages, name)
 		}
 	}
-	if len(pages) == 0 {
+	diagramSelected := func(name string) bool {
+		matches, _ := matchesDiagram(opts.PagesPattern, name)
+		return matches
+	}
+	diagramNames := []string{}
+	for _, name := range diagrams.Paths() {
+		if diagramSelected(name) {
+			diagramNames = append(diagramNames, name)
+		}
+	}
+	if len(pages) == 0 && len(diagramNames) == 0 {
 		return GenerateResult{}, fmt.Errorf("no generated pages match %q", opts.PagesPattern)
 	}
 	sort.Strings(pages)
-	result := GenerateResult{Pages: pages, ProseDiscarded: []ProseDiscard{}, DiagramsRendered: []string{}}
+	result := GenerateResult{Pages: pages, DiagramsWritten: diagramNames, ProseDiscarded: []ProseDiscard{}, DiagramsRendered: []string{}}
 	if opts.DryRun {
 		return result, nil
 	}
@@ -109,7 +123,8 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 		return GenerateResult{}, fmt.Errorf("load page dependencies: %w", err)
 	}
 	managed := managedModulePageHashes(previous)
-	if errors.Is(err, os.ErrNotExist) {
+	dependencyMissing := errors.Is(err, os.ErrNotExist)
+	if dependencyMissing {
 		managed, err = recoverModulePageHashes(baseDir, idx.State.IndexHash, present, cfg, renderOpts)
 		if err != nil {
 			return GenerateResult{}, err
@@ -126,6 +141,19 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 			delete(present, page)
 		}
 	}
+	managedDiagrams := managedDiagramHashes(baseDir, idx, cfg, previous, present, dependencyMissing)
+	for name := range managedDiagrams {
+		if _, expected := diagrams[name]; !expected && diagramSelected(name) {
+			diagramNames = append(diagramNames, name)
+		}
+	}
+	sort.Strings(diagramNames)
+	staged, err := stageDiagrams(baseDir, idx, diagrams, diagramNames, managedDiagrams, present)
+	if err != nil {
+		return GenerateResult{}, err
+	}
+	removals = append(removals, staged.retired...)
+	result.DiagramsWritten = append([]string{}, staged.changed...)
 	regenerate := make(map[string]bool)
 	if selected != nil {
 		for _, page := range pages {
@@ -135,7 +163,8 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 	candidates, audit, err := buildCandidates(ctx, candidateOptions{
 		Root: opts.Root, BaseDir: baseDir, IndexDir: filepath.Join(baseDir, "index"), WikiDir: cfg.WikiDir,
 		Config: cfg, Index: idx, Selection: selection, RenderOpts: renderOpts,
-		Pages: pages, KnownPages: candidatePageSet(present, pages), RegenerateProse: regenerate,
+		Diagrams: diagrams,
+		Pages:    pages, KnownPages: candidatePageSet(present, pages), RegenerateProse: regenerate,
 		Harness: selected, Model: model, Timeout: timeout,
 	})
 	if err != nil {
@@ -143,6 +172,12 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 	}
 	documents := make(map[string]string, len(candidates))
 	dependencies := make([]update.PageDependency, 0, len(candidates))
+	for _, candidate := range staged.candidates {
+		if slices.Contains(staged.changed, candidate.Name) {
+			documents[candidate.Name] = candidate.Markdown
+		}
+		dependencies = append(dependencies, candidate.Dependency)
+	}
 	for _, candidate := range candidates {
 		present[candidate.Name] = []byte(candidate.Markdown)
 		documents[candidate.Name] = candidate.Markdown
@@ -151,7 +186,7 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 			result.ProseDiscarded = append(result.ProseDiscarded, *candidate.Discard)
 		}
 	}
-	if _, err := verifyCandidateWiki(cfg, idx, selection, present); err != nil {
+	if _, err := verifyCandidateWiki(cfg, idx, selection, diagrams, present); err != nil {
 		return GenerateResult{}, withAuditError(baseDir, audit, err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -189,9 +224,10 @@ func candidatePageSet(existing map[string][]byte, planned []string) map[string]s
 	return known
 }
 
-func verifyCandidateWiki(cfg config.Config, idx index.Loaded, selection modules.Selection, pages map[string][]byte) (verify.Report, error) {
+func verifyCandidateWiki(cfg config.Config, idx index.Loaded, selection modules.Selection, diagrams diagram.Set, pages map[string][]byte) (verify.Report, error) {
 	report := verify.VerifyPages(path.Join(cfg.WikiDir, "wiki"), idx, pages)
 	report.CheckModuleCitations(selection)
+	report.CheckDiagrams(diagrams, pages)
 	if len(report.Errors) > 0 {
 		first := report.Errors[0]
 		return report, fmt.Errorf("strict verification failed with %d errors; %s:%d: %s", len(report.Errors), first.Page, first.Line, first.Message)

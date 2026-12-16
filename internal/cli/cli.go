@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +17,7 @@ import (
 	"github.com/agentic-tooling/agentwiki/internal/agentfiles"
 	"github.com/agentic-tooling/agentwiki/internal/buildinfo"
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/harness"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/repo"
@@ -130,6 +131,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 
 	dependencies, dependencyErr := update.LoadDependencies(baseDir)
+	diagrams := cfg.ResolvedDiagrams()
 	planOptions := update.PlanOptions{
 		Previous:          previous,
 		Current:           current,
@@ -138,6 +140,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		CurrentModel:      cfg.Model,
 		ModuleOptions:     wiki.ModuleOptions(cfg),
 		Links:             cfg.Links,
+		DiagramOptions:    &diagrams,
 	}
 	if dependencyErr == nil {
 		planOptions.Dependencies = dependencies.Pages
@@ -240,6 +243,12 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	} else {
 		fmt.Fprintf(stdout, "update: wrote %s\n", strings.Join(result.ChangedPages, ", "))
 	}
+	if len(result.ChangedDiagrams) > 0 {
+		fmt.Fprintf(stdout, "update: wrote diagrams %s\n", strings.Join(result.ChangedDiagrams, ", "))
+	}
+	if len(result.RemovedDiagrams) > 0 {
+		fmt.Fprintf(stdout, "update: removed diagrams %s\n", strings.Join(result.RemovedDiagrams, ", "))
+	}
 	fmt.Fprintf(stdout, "update: verified %d pages with %d warnings\n", result.Verification.Pages, len(result.Verification.Warnings))
 	for _, item := range result.ProseDiscarded {
 		fmt.Fprintf(stderr, "update: discarded prose for %s: %s\n", item.Page, item.Reason)
@@ -287,7 +296,7 @@ func applySuccessfulStateFallback(baseDir string, dependencies update.Dependency
 		if hashErr != nil {
 			return hashErr
 		}
-		if successful.IndexHash != options.Previous.State.IndexHash || successful.PageDependencyHash != dependencyHash || !reflect.DeepEqual(successful.PageOutputs, outputs) {
+		if successful.IndexHash != options.Previous.State.IndexHash || successful.PageDependencyHash != dependencyHash || !sameMarkdownOutputs(successful.PageOutputs, outputs) {
 			reason = "incomplete_previous_update"
 		}
 	}
@@ -301,6 +310,20 @@ func applySuccessfulStateFallback(baseDir string, dependencies update.Dependency
 	options.FallbackPages = pages
 	options.FallbackReason = reason
 	return nil
+}
+
+// Diagram output drift can be repaired independently from the stored graph
+// without replaying a previously successful Markdown or harness update.
+func sameMarkdownOutputs(left, right map[string]string) bool {
+	subset := func(a, b map[string]string) bool {
+		for name, hash := range a {
+			if !diagram.IsPath(name) && b[name] != hash {
+				return false
+			}
+		}
+		return true
+	}
+	return subset(left, right) && subset(right, left)
 }
 
 func plannedHarnessPages(plan update.Plan) map[string]bool {
@@ -324,8 +347,8 @@ func writePlan(stdout io.Writer, plan update.Plan) {
 		fmt.Fprintf(stdout, "update plan: already current (%d changed inputs)\n", len(plan.Changes))
 		return
 	}
-	fmt.Fprintf(stdout, "update plan: %d changed files, %d changed inputs, %d affected pages\n", len(plan.ChangedFiles), len(plan.Changes), len(plan.Pages))
-	for _, page := range plan.Pages {
+	fmt.Fprintf(stdout, "update plan: %d changed files, %d changed inputs, %d affected pages, %d affected diagrams\n", len(plan.ChangedFiles), len(plan.Changes), len(plan.Pages), len(plan.Diagrams))
+	for _, page := range slices.Concat(plan.Pages, plan.Diagrams) {
 		fmt.Fprintf(stdout, "\n%s\n", page.Page)
 		for _, reason := range page.Reasons {
 			fmt.Fprintf(stdout, "  - %s: %s\n", reason.Code, reason.Input)
@@ -564,8 +587,20 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		return 2
 	}
 	if !*noScan {
-		if _, err := scanner.Run(ctx, scanner.Options{Root: root, Config: cfg}); err != nil {
+		snapshot, err := scanner.Collect(ctx, scanner.Options{Root: root, Config: cfg})
+		if err != nil {
 			fmt.Fprintf(stderr, "generate: scan: %v\n", err)
+			return 1
+		}
+		if !*dryRun {
+			if err := wiki.PreflightDiagramPaths(wiki.GenerateOptions{Root: root, Config: cfg, PagesPattern: *pagesPattern}, snapshot); err != nil {
+				fmt.Fprintf(stderr, "generate: %v\n", err)
+				return 1
+			}
+		}
+		baseDir := filepath.Join(root, filepath.FromSlash(cfg.WikiDir))
+		if _, err := index.WriteSnapshot(baseDir, snapshot, time.Now().UTC()); err != nil {
+			fmt.Fprintf(stderr, "generate: scan: write index: %v\n", err)
 			return 1
 		}
 	}
@@ -605,20 +640,23 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	if *jsonOut {
 		output := struct {
 			wiki.GenerateResult
-			PagesPlanned []string `json:"pages_planned,omitempty"`
+			PagesPlanned    []string `json:"pages_planned,omitempty"`
+			DiagramsPlanned []string `json:"diagrams_planned,omitempty"`
 		}{GenerateResult: result}
 		if *dryRun {
 			output.PagesPlanned = result.Pages
+			output.DiagramsPlanned = result.DiagramsWritten
 			output.Pages = []string{}
+			output.DiagramsWritten = []string{}
 		}
 		if err := writeJSON(stdout, output); err != nil {
 			fmt.Fprintf(stderr, "generate: encode JSON: %v\n", err)
 			return 1
 		}
 	} else if *dryRun {
-		fmt.Fprintf(stdout, "generate: would write %s\n", strings.Join(result.Pages, ", "))
+		fmt.Fprintf(stdout, "generate: would write %s\n", strings.Join(slices.Concat(result.Pages, result.DiagramsWritten), ", "))
 	} else {
-		fmt.Fprintf(stdout, "generate: wrote %s\n", strings.Join(result.Pages, ", "))
+		fmt.Fprintf(stdout, "generate: wrote %s\n", strings.Join(slices.Concat(result.Pages, result.DiagramsWritten), ", "))
 		for _, item := range result.ProseDiscarded {
 			fmt.Fprintf(stderr, "generate: discarded prose for %s: %s\n", item.Page, item.Reason)
 		}

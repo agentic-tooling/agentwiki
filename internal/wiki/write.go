@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 )
 
 func writeWikiPage(wikiDir, name, content string) error {
@@ -28,8 +30,8 @@ func safeWikiPath(wikiDir, name string) (string, error) {
 	if clean == "." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || clean == ".." {
 		return "", fmt.Errorf("wiki page %q escapes wiki directory", name)
 	}
-	if strings.ToLower(filepath.Ext(clean)) != ".md" {
-		return "", fmt.Errorf("wiki page %q must be markdown", name)
+	if strings.ToLower(filepath.Ext(clean)) != ".md" && !diagram.IsPath(filepath.ToSlash(clean)) {
+		return "", fmt.Errorf("wiki artifact %q must be a Markdown page or generated Mermaid path", name)
 	}
 	return filepath.Join(wikiDir, clean), nil
 }

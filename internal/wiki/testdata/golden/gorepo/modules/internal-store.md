@@ -28,3 +28,15 @@ _No overview prose yet. Run `agentwiki generate --harness claude` to write one._
 
 - [root](root.md)
 
+## Dependency Diagram
+
+<!-- agentwiki:dependency-diagram -->
+
+```mermaid
+graph LR
+  m_internal-store["internal/store"]
+  m_root["."]
+  m_root --> m_internal-store
+  classDef subject stroke-width:3px
+  class m_internal-store subject
+```

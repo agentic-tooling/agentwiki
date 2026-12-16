@@ -49,6 +49,7 @@ type Config struct {
 	Exclude            []string
 	Modules            Modules
 	Links              Links
+	Diagrams           *Diagrams
 }
 
 // InitOptions controls config initialization.
@@ -58,6 +59,7 @@ type InitOptions struct {
 
 // Default returns the v0 default configuration.
 func Default() Config {
+	diagrams := Diagrams{Enabled: true, MaxNodes: DefaultDiagramMaxNodes}
 	return Config{
 		WikiDir:            DefaultWikiDir,
 		Harness:            "none",
@@ -69,6 +71,7 @@ func Default() Config {
 		Exclude:            []string{".git/**", DefaultWikiDir + "/**", LegacyWikiDir + "/**"},
 		Modules:            defaultModules(),
 		Links:              Links{Style: LinkNone},
+		Diagrams:           &diagrams,
 	}
 }
 
@@ -146,6 +149,8 @@ func Write(path string, cfg Config) error {
 	fmt.Fprintf(w, "  include_unexported: %t\n", modules.IncludeUnexported)
 	fmt.Fprintf(w, "  max_prompt_bytes: %d\n", modules.MaxPromptBytes)
 	fmt.Fprintf(w, "links:\n  style: %s\n  repo_url: %s\n", quoteYAMLString(cfg.Links.StyleOrDefault()), quoteYAMLString(cfg.Links.RepoURL))
+	diagrams := cfg.ResolvedDiagrams()
+	fmt.Fprintf(w, "diagrams:\n  enabled: %t\n  max_nodes: %d\n", diagrams.Enabled, diagrams.MaxNodes)
 	return w.Flush()
 }
 
@@ -180,10 +185,13 @@ func Load(path string) (Config, error) {
 		indented := line != trimmed
 		if block != "" && indented && !strings.HasPrefix(trimmed, "- ") {
 			var err error
-			if block == "modules" {
+			switch block {
+			case "modules":
 				err = parseModuleKey(&cfg.Modules, trimmed)
-			} else {
+			case "links":
 				err = parseLinkKey(&cfg.Links, trimmed)
+			case "diagrams":
+				err = parseDiagramKey(cfg.Diagrams, trimmed)
 			}
 			if err != nil {
 				return Config{}, err
@@ -263,11 +271,15 @@ func Load(path string) (Config, error) {
 		case "exclude":
 			cfg.Exclude = nil
 			list = &cfg.Exclude
-		case "modules", "links":
+		case "modules", "links", "diagrams":
 			if value != "" {
 				return Config{}, fmt.Errorf("%s: expected a nested block, got %q", key, value)
 			}
 			block = key
+			if key == "diagrams" {
+				defaults := cfg.ResolvedDiagrams()
+				cfg.Diagrams = &defaults
+			}
 		default:
 			return Config{}, fmt.Errorf("unknown config key %q", key)
 		}

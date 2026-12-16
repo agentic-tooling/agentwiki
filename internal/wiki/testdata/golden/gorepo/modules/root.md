@@ -26,3 +26,15 @@ _No overview prose yet. Run `agentwiki generate --harness claude` to write one._
 
 - No indexed module imports this one.
 
+## Dependency Diagram
+
+<!-- agentwiki:dependency-diagram -->
+
+```mermaid
+graph LR
+  m_internal-store["internal/store"]
+  m_root["."]
+  m_root --> m_internal-store
+  classDef subject stroke-width:3px
+  class m_root subject
+```
