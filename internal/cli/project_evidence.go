@@ -22,6 +22,8 @@ func runProjectEvidence(ctx context.Context, command string, args []string, stdo
 		flags.StringVar(&options.Draft, "draft", "", "use a local draft run instead of approved evidence")
 		flags.BoolVar(&options.Live, "live", false, "compare against the bound source checkouts")
 		flags.BoolVar(&jsonOutput, "json", false, "print a machine-readable verification report")
+	} else {
+		flags.BoolVar(&options.Source.FromCheckouts, "from-checkouts", false, "index the bound checkouts in memory without source-side AgentWiki state")
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

@@ -210,6 +210,14 @@ type evidenceFixture struct{ docs, api, worker, apiHead, workerHead string }
 
 func newEvidenceFixture(t *testing.T) evidenceFixture {
 	t.Helper()
+	fixture := newCheckoutEvidenceFixture(t)
+	scanEvidenceSource(t, fixture.api)
+	scanEvidenceSource(t, fixture.worker)
+	return fixture
+}
+
+func newCheckoutEvidenceFixture(t *testing.T) evidenceFixture {
+	t.Helper()
 	parent := t.TempDir()
 	fixture := evidenceFixture{docs: filepath.Join(parent, "docs"), api: filepath.Join(parent, "api"), worker: filepath.Join(parent, "worker")}
 	fixture.apiHead = writeEvidenceSource(t, fixture.api, "Accept")
@@ -240,7 +248,6 @@ func writeEvidenceSource(t *testing.T, dir, symbol string) string {
 	projectFixtureGit(t, dir, "add", ".")
 	projectFixtureGit(t, dir, "commit", "-qm", "Synthetic source")
 	projectFixtureGit(t, dir, "remote", "add", "origin", "https://private.example.invalid/synthetic")
-	scanEvidenceSource(t, dir)
 	return strings.TrimSpace(projectFixtureGit(t, dir, "rev-parse", "HEAD"))
 }
 

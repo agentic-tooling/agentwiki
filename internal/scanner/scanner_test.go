@@ -15,6 +15,59 @@ import (
 	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
+func TestCollect_ParserUsesGuardedFileOpener(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "main.go", "package main\n\nfunc Readable() {}\n")
+	opens := 0
+	snapshot, err := Collect(context.Background(), Options{Root: root, Config: config.Default(), OpenFile: func(name string) (*os.File, error) {
+		if filepath.Base(name) == "main.go" {
+			opens++
+			if opens == 2 {
+				return nil, fs.ErrPermission
+			}
+		}
+		return os.Open(name)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, failure := range snapshot.Errors {
+		if opens == 2 && len(snapshot.Symbols) == 0 && failure.File == "main.go" && failure.Stage == "parse" {
+			return
+		}
+	}
+	t.Fatalf("file was parsed outside the guarded opener: opens=%d, symbols=%v, errors=%v", opens, snapshot.Symbols, snapshot.Errors)
+}
+
+func TestCollect_RejectsParserBytesThatDifferFromIndexedHash(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "main.go", "package main\n\nfunc Original() {}\n")
+	replacement := t.TempDir()
+	writeFile(t, replacement, "replacement.go", "package main\n\nfunc Modified() {}\n")
+	opens := 0
+	snapshot, err := Collect(context.Background(), Options{Root: root, Config: config.Default(), OpenFile: func(name string) (*os.File, error) {
+		if filepath.Base(name) == "main.go" {
+			opens++
+			if opens == 2 {
+				return os.Open(filepath.Join(replacement, "replacement.go"))
+			}
+		}
+		return os.Open(name)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Symbols) != 0 {
+		t.Fatalf("parser reported symbols from bytes different from the indexed hash: %+v", snapshot.Symbols)
+	}
+	for _, failure := range snapshot.Errors {
+		if opens == 2 && failure.File == "main.go" && failure.Stage == "parse" && strings.Contains(failure.Detail, "changed between indexing and parsing") {
+			return
+		}
+	}
+	t.Fatalf("missing parser hash mismatch: %+v", snapshot.Errors)
+}
+
 func TestRunWritesDeterministicIndexAndSkipsSecrets(t *testing.T) {
 	root := t.TempDir()
 	runGit(t, root, "init")

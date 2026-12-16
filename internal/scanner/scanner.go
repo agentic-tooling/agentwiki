@@ -2,9 +2,13 @@ package scanner
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,7 +87,17 @@ func Collect(ctx context.Context, opts Options) (index.Snapshot, error) {
 	if gitErr != nil {
 		walk.Errors = append(walk.Errors, index.IndexError{Stage: "git", Detail: gitErr.Error()})
 	}
-	source := sourceindex.ParseFiles(ctx, sourceindex.Options{Root: opts.Root}, walk.Files)
+	parseOptions := sourceindex.Options{Root: opts.Root}
+	if opts.OpenFile != nil {
+		hashes := make(map[string]string, len(walk.Files))
+		for _, file := range walk.Files {
+			hashes[filepath.Join(opts.Root, filepath.FromSlash(file.Path))] = file.Hash
+		}
+		parseOptions.ReadFile = func(name string) ([]byte, error) {
+			return readIndexedSource(name, opts.OpenFile, cfg.MaxFileBytes, hashes[name])
+		}
+	}
+	source := sourceindex.ParseFiles(ctx, parseOptions, walk.Files)
 	walk.Errors = append(walk.Errors, source.Errors...)
 	repo := index.RepoInfo{Root: "."}
 	repo.ReadmeSummary = readmeSummary(opts.Root, walk.Files, opts.OpenFile)
@@ -99,6 +113,30 @@ func Collect(ctx context.Context, opts Options) (index.Snapshot, error) {
 		Configs:   walk.Configs,
 		Errors:    walk.Errors,
 	}), nil
+}
+
+func readIndexedSource(name string, openFile func(string) (*os.File, error), limit int64, expectedHash string) (_ []byte, err error) {
+	file, err := openFile(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	var reader io.Reader = file
+	if limit < math.MaxInt64 {
+		reader = io.LimitReader(file, limit+1)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("file exceeds the source indexing size limit")
+	}
+	hash := sha256.Sum256(data)
+	if hex.EncodeToString(hash[:]) != expectedHash {
+		return nil, errors.New("file changed between indexing and parsing")
+	}
+	return data, nil
 }
 
 func effectiveConfig(cfg config.Config) config.Config {

@@ -13,7 +13,7 @@ import (
 const projectUsage = `agentwiki project init [--docs DIR]
 agentwiki project add  [--docs DIR] ID
 agentwiki project show [--docs DIR] ID
-agentwiki project collect [--docs DIR] ID|PATH/TO/project.yaml
+agentwiki project collect [--docs DIR] [--from-checkouts] ID|PATH/TO/project.yaml
 agentwiki project verify [--docs DIR] [--draft RUN] [--live] [--json] ID
 agentwiki project generate [--docs DIR] [--draft RUN] [--harness NAME] [--preview] [--model MODEL] [--timeout DURATION] [--max-prompt-bytes N] ID
 agentwiki project data-flow [--docs DIR] [--draft RUN] [--renderer PATH] [--puppeteer-config FILE] ID
