@@ -1,16 +1,16 @@
 # Local scratch / design notes — never committed
-_/
+_
 
 # Assistant context files
 AGENTS.md
 CLAUDE.md
-.claude/
-.codex/
-.opencode/
+.claude
+.codex
+.opencode
 opencode.json
 opencode.jsonc
 GEMINI.md
-.antigravity/
+.antigravity
 
 # macOS
 .DS_Store
