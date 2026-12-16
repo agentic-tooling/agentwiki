@@ -18,17 +18,19 @@ import (
 )
 
 const (
-	evidenceFile = "evidence.yaml"
-	contextFile  = "context.md"
+	evidenceFile           = "evidence.yaml"
+	contextFile            = "context.md"
+	checkoutCollectionMode = "from-checkouts"
 )
 
 type EvidenceSnapshot struct {
-	Version      int                  `yaml:"version"`
-	ProjectID    string               `yaml:"project_id"`
-	ManifestHash string               `yaml:"manifest_hash"`
-	Repositories []RepositoryEvidence `yaml:"repositories"`
-	Owners       []OwnerEvidence      `yaml:"owners,omitempty"`
-	Digest       string               `yaml:"snapshot_hash"`
+	Version        int                  `yaml:"version"`
+	ProjectID      string               `yaml:"project_id"`
+	ManifestHash   string               `yaml:"manifest_hash"`
+	Repositories   []RepositoryEvidence `yaml:"repositories"`
+	Owners         []OwnerEvidence      `yaml:"owners,omitempty"`
+	CollectionMode string               `yaml:"collection_mode,omitempty" json:",omitempty"`
+	Digest         string               `yaml:"snapshot_hash"`
 }
 
 type RepositoryEvidence struct {
@@ -130,6 +132,9 @@ func (w *Workspace) Collect(ctx context.Context, id string, options SourceOption
 		return "", err
 	}
 	snapshot := EvidenceSnapshot{Version: 1, ProjectID: id, ManifestHash: manifestHash, Owners: owners}
+	if options.FromCheckouts {
+		snapshot.CollectionMode = checkoutCollectionMode
+	}
 	var used []sourceBinding
 	for _, repository := range inputs.manifest.Repositories {
 		checkout, err := w.resolveSource(bindings[repository.ID], used)
@@ -202,14 +207,14 @@ func sortedMapKeys[T any](values map[string]T) []string {
 	return keys
 }
 
-func recordRepository(repository Repository, loaded index.Loaded, files map[string][]LineRange) (RepositoryEvidence, error) {
-	result := RepositoryEvidence{ID: repository.ID, Revision: repository.Revision(), IndexHash: loaded.State.IndexHash}
-	records := make(map[string]index.FileRecord, len(loaded.Files))
-	for _, file := range loaded.Files {
+func recordRepository(repository Repository, loaded sourceIndex, files map[string][]LineRange) (RepositoryEvidence, error) {
+	result := RepositoryEvidence{ID: repository.ID, Revision: repository.Revision(), IndexHash: loaded.hash}
+	records := make(map[string]index.FileRecord, len(loaded.files))
+	for _, file := range loaded.files {
 		records[file.Path] = file
 	}
 	selected := make(map[string][]index.SymbolRecord)
-	for _, symbol := range loaded.Symbols {
+	for _, symbol := range loaded.symbols {
 		if _, ok := files[symbol.File]; ok {
 			selected[symbol.File] = append(selected[symbol.File], symbol)
 		}

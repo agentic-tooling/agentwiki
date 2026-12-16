@@ -71,16 +71,14 @@ repositories:
 ```
 
 The `statements` project can also bind `ledger` to `../../../ledger` without
-needing the `api` checkout. Keep source indexes and generated single-repository
-wikis in the source checkouts' `.agentwiki` directories. `project show`
-reads the selected approved review without consulting either project's bindings.
+needing the `api` checkout. `project show` reads the selected approved review
+without consulting either project's bindings.
 
 ## Collect and verify evidence
 
-Check out each pinned revision and make sure `git status` is clean. Keep local
-AgentWiki state ignored in each source repository. Run `agentwiki scan` in
-each source checkout to create or refresh its local index before collecting.
-Use a distinct checkout for every repository ID in the selected project.
+Bind each repository ID in the selected project to a distinct existing worktree.
+Each worktree must be clean and already at the pinned commit from `project.yaml`.
+The same worktree can serve multiple projects.
 
 Use inline code spans in `review.md` for repository-qualified citations, such
 as `api:submit.go:18-26` or `ledger:README.md`. A single line can use
@@ -114,18 +112,40 @@ Owner: Release team
 The invoicing service follows the team's weekly release schedule.
 ```
 
-From the documentation root, collect into a fresh ignored draft. The command
-prints the snapshot path. Use the printed run ID for draft verification.
+From the central documentation root, collect into a fresh ignored draft. To use
+existing checkouts without initializing, configuring, or scanning them separately,
+pass `--from-checkouts`. The in-memory scan uses AgentWiki defaults and reads the
+bound worktrees without writing AgentWiki state or refreshing their Git indexes.
+No new clones are needed. Use the printed run ID for draft verification.
+
+```sh
+agentwiki project collect --from-checkouts invoicing
+agentwiki project verify --draft RUN_ID --live invoicing
+```
+
+The snapshot records this mode so live verification repeats the in-memory scan.
+An existing `.agentwiki` setup in a source checkout can still be used for its
+single-repository workflow. Keep its local files ignored in Git.
+
+Bind only trusted repositories. Git status can run configured clean filters,
+and index flags such as `assume-unchanged` and `skip-worktree` can hide edits to
+uncited files. Collection disables optional locks and fsmonitor. It relies on
+your trust in the checkout's Git configuration and checks cited files separately
+against their pinned Git blobs.
+
+To use source-side indexes with their existing configurations, run
+`agentwiki scan` in each source checkout first and collect with the default mode.
 
 ```sh
 agentwiki project collect projects/invoicing/project.yaml
 agentwiki project verify --draft RUN_ID --live invoicing
 ```
 
-`collect` checks the pinned commits and runs the source freshness checks used
-by `update --plan`. Cited files must match the raw bytes in their pinned Git
-blobs. If a Git filter or line-ending conversion changes those bytes, use a
-checkout that preserves the original bytes and rescan it. Collection leaves
+The default mode runs the source freshness checks used by `update --plan`.
+In both modes, cited files must match the raw bytes in their pinned Git blobs.
+If a Git filter or line-ending conversion changes those bytes, use a worktree
+that preserves the pinned bytes. Refresh any persisted index after changing
+the worktree. Collection leaves
 source files, source indexes, and approved project files untouched. The snapshot
 records repository IDs, commits, index hashes, selected file hashes and line
 ranges, eligible symbol names, and hashes of cited owner statements. It omits

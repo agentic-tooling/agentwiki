@@ -127,6 +127,9 @@ func validateSnapshot(id string, manifest Manifest, snapshot EvidenceSnapshot) e
 	if snapshot.Version != 1 || snapshot.ProjectID != id {
 		return errors.New("evidence snapshot version or project ID does not match")
 	}
+	if snapshot.CollectionMode != "" && snapshot.CollectionMode != checkoutCollectionMode {
+		return errors.New("evidence snapshot has an unsupported collection mode")
+	}
 	hash, err := snapshotHash(snapshot)
 	if err != nil {
 		return err
@@ -246,6 +249,7 @@ func (w *Workspace) Verify(ctx context.Context, id string, options VerifyOptions
 }
 
 func (w *Workspace) verifyLive(ctx context.Context, id string, bundle EvidenceBundle, options SourceOptions) ([]RepositoryStatus, []VerificationIssue) {
+	options.FromCheckouts = bundle.Snapshot.CollectionMode == checkoutCollectionMode
 	bindings, bindingErr := w.bindings(id, bundle.Manifest)
 	var used []sourceBinding
 	var statuses []RepositoryStatus
@@ -279,7 +283,7 @@ func compareLive(ctx context.Context, source sourceBinding, repository Repositor
 	if err != nil {
 		return err
 	}
-	if loaded.State.IndexHash != expected.IndexHash {
+	if loaded.hash != expected.IndexHash {
 		return errors.New("source index hash differs from the reviewed snapshot")
 	}
 	actual, err := recordRepository(repository, loaded, selected)
