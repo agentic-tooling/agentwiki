@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 )
 
@@ -44,22 +46,26 @@ type ModuleProse struct {
 }
 
 type PageDependency struct {
-	Page           string               `json:"page"`
-	Kind           string               `json:"kind"`
-	Generator      string               `json:"generator"`
-	Harness        string               `json:"harness,omitempty"`
-	Model          string               `json:"model,omitempty"`
-	EffectiveModel string               `json:"effective_model,omitempty"`
-	IndexHash      string               `json:"index_hash"`
-	SourceHead     string               `json:"source_head,omitempty"`
-	IndexInputs    []string             `json:"index_inputs"`
-	Files          []string             `json:"files,omitempty"`
-	Symbols        []SymbolDependency   `json:"symbols,omitempty"`
-	Citations      []CitationDependency `json:"citations,omitempty"`
-	ModuleOptions  *modules.Options     `json:"module_options,omitempty"`
-	Prose          *ModuleProse         `json:"prose,omitempty"`
-	InputHash      string               `json:"input_hash"`
-	OutputHash     string               `json:"output_hash"`
+	Page            string               `json:"page"`
+	Kind            string               `json:"kind"`
+	Generator       string               `json:"generator"`
+	Harness         string               `json:"harness,omitempty"`
+	Model           string               `json:"model,omitempty"`
+	EffectiveModel  string               `json:"effective_model,omitempty"`
+	IndexHash       string               `json:"index_hash"`
+	SourceHead      string               `json:"source_head,omitempty"`
+	IndexInputs     []string             `json:"index_inputs"`
+	Files           []string             `json:"files,omitempty"`
+	Symbols         []SymbolDependency   `json:"symbols,omitempty"`
+	Citations       []CitationDependency `json:"citations,omitempty"`
+	ModuleOptions   *modules.Options     `json:"module_options,omitempty"`
+	DiagramOptions  *config.Diagrams     `json:"diagram_options,omitempty"`
+	Prose           *ModuleProse         `json:"prose,omitempty"`
+	InputHash       string               `json:"input_hash"`
+	SourceInputHash string               `json:"source_input_hash,omitempty"`
+	SourceMarkdown  string               `json:"source_markdown,omitempty"`
+	Links           config.Links         `json:"links,omitzero"`
+	OutputHash      string               `json:"output_hash"`
 }
 
 type DependencyState struct {
@@ -221,6 +227,9 @@ func canonicalizeDependencies(state *DependencyState) error {
 		seen[page.Page] = struct{}{}
 		if page.Kind == "" || page.Generator == "" || page.IndexHash == "" || page.InputHash == "" || page.OutputHash == "" {
 			return fmt.Errorf("page dependency %s is missing required metadata", page.Page)
+		}
+		if page.Kind == KindDiagram && !diagram.IsPath(page.Page) {
+			return fmt.Errorf("invalid diagram dependency path %s", page.Page)
 		}
 		if page.Prose != nil && (page.Kind != KindModule || page.Prose.InputHash == "" || page.Prose.Harness == "" ||
 			(page.Prose.Markdown == "") == (page.Prose.Discarded == "")) {

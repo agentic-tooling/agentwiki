@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/scanner"
 	"github.com/agentic-tooling/agentwiki/internal/update"
@@ -213,7 +214,7 @@ func readWiki(t *testing.T, wikiDir string) map[string]string {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
+		if entry.IsDir() || (filepath.Ext(entry.Name()) != ".md" && filepath.Ext(entry.Name()) != ".mmd") {
 			return nil
 		}
 		rel, err := filepath.Rel(wikiDir, file)
@@ -240,7 +241,7 @@ func compareGolden(t *testing.T, fixture string, pages map[string]string) {
 	goldenDir := filepath.Join("testdata", "golden", fixture)
 	wanted := map[string]string{}
 	for page, content := range pages {
-		if page != IndexPage && !strings.HasPrefix(page, "modules/") {
+		if page != IndexPage && !strings.HasPrefix(page, "modules/") && !diagram.IsPath(page) {
 			continue
 		}
 		wanted[page] = content

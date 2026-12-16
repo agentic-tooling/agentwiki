@@ -25,3 +25,15 @@ _No overview prose yet. Run `agentwiki generate --harness claude` to write one._
 
 - No indexed module imports this one.
 
+## Dependency Diagram
+
+<!-- agentwiki:dependency-diagram -->
+
+```mermaid
+graph LR
+  m_src["src"]
+  m_src-lib["src/lib"]
+  m_src --> m_src-lib
+  classDef subject stroke-width:3px
+  class m_src subject
+```

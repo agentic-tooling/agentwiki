@@ -63,7 +63,7 @@ func TestApplyUpdateCommitsDeterministicPagesAndBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.IndexHash != plan.IndexHashAfter || state.UpdatedAt != now.Format(time.RFC3339) || len(state.PageOutputs) != 3 {
+	if state.IndexHash != plan.IndexHashAfter || state.UpdatedAt != now.Format(time.RFC3339) || len(state.PageOutputs) != 4 {
 		t.Fatalf("successful state = %#v", state)
 	}
 	report, err := verify.Run(verify.Options{Root: root, Config: cfg})

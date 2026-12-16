@@ -48,6 +48,8 @@ type Config struct {
 	Include            []string
 	Exclude            []string
 	Modules            Modules
+	Links              Links
+	Diagrams           *Diagrams
 }
 
 // InitOptions controls config initialization.
@@ -57,6 +59,7 @@ type InitOptions struct {
 
 // Default returns the v0 default configuration.
 func Default() Config {
+	diagrams := Diagrams{Enabled: true, MaxNodes: DefaultDiagramMaxNodes}
 	return Config{
 		WikiDir:            DefaultWikiDir,
 		Harness:            "none",
@@ -67,6 +70,8 @@ func Default() Config {
 		Include:            []string{"**/*"},
 		Exclude:            []string{".git/**", DefaultWikiDir + "/**", LegacyWikiDir + "/**"},
 		Modules:            defaultModules(),
+		Links:              Links{Style: LinkNone},
+		Diagrams:           &diagrams,
 	}
 }
 
@@ -107,6 +112,9 @@ func Init(ctx context.Context, root string, cfg Config, opts InitOptions) error 
 
 // Write writes cfg as a small, deterministic YAML document.
 func Write(path string, cfg Config) error {
+	if _, err := cfg.Links.Resolve(); err != nil {
+		return err
+	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
@@ -140,6 +148,9 @@ func Write(path string, cfg Config) error {
 	fmt.Fprintf(w, "  max_pages: %d\n", modules.MaxPages)
 	fmt.Fprintf(w, "  include_unexported: %t\n", modules.IncludeUnexported)
 	fmt.Fprintf(w, "  max_prompt_bytes: %d\n", modules.MaxPromptBytes)
+	fmt.Fprintf(w, "links:\n  style: %s\n  repo_url: %s\n", quoteYAMLString(cfg.Links.StyleOrDefault()), quoteYAMLString(cfg.Links.RepoURL))
+	diagrams := cfg.ResolvedDiagrams()
+	fmt.Fprintf(w, "diagrams:\n  enabled: %t\n  max_nodes: %d\n", diagrams.Enabled, diagrams.MaxNodes)
 	return w.Flush()
 }
 
@@ -163,7 +174,7 @@ func Load(path string) (Config, error) {
 
 	cfg := Default()
 	var list *[]string
-	inModules := false
+	block := ""
 	scanner := bufio.NewScanner(strings.NewReader(string(content)))
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -172,14 +183,23 @@ func Load(path string) (Config, error) {
 			continue
 		}
 		indented := line != trimmed
-		if inModules && indented && !strings.HasPrefix(trimmed, "- ") {
-			if err := parseModuleKey(&cfg.Modules, trimmed); err != nil {
+		if block != "" && indented && !strings.HasPrefix(trimmed, "- ") {
+			var err error
+			switch block {
+			case "modules":
+				err = parseModuleKey(&cfg.Modules, trimmed)
+			case "links":
+				err = parseLinkKey(&cfg.Links, trimmed)
+			case "diagrams":
+				err = parseDiagramKey(cfg.Diagrams, trimmed)
+			}
+			if err != nil {
 				return Config{}, err
 			}
 			continue
 		}
 		if !indented {
-			inModules = false
+			block = ""
 		}
 		if strings.HasPrefix(trimmed, "- ") {
 			if list == nil {
@@ -251,16 +271,23 @@ func Load(path string) (Config, error) {
 		case "exclude":
 			cfg.Exclude = nil
 			list = &cfg.Exclude
-		case "modules":
+		case "modules", "links", "diagrams":
 			if value != "" {
-				return Config{}, fmt.Errorf("modules: expected a nested block, got %q", value)
+				return Config{}, fmt.Errorf("%s: expected a nested block, got %q", key, value)
 			}
-			inModules = true
+			block = key
+			if key == "diagrams" {
+				defaults := cfg.ResolvedDiagrams()
+				cfg.Diagrams = &defaults
+			}
 		default:
 			return Config{}, fmt.Errorf("unknown config key %q", key)
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		return Config{}, err
+	}
+	if _, err := cfg.Links.Resolve(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil

@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentic-tooling/agentwiki/internal/buildinfo"
 	"github.com/agentic-tooling/agentwiki/internal/config"
+	"github.com/agentic-tooling/agentwiki/internal/diagram"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/render"
@@ -73,7 +74,7 @@ func managedModulePageHashes(state update.DependencyState) map[string]string {
 
 // Recover ownership only where on-disk bytes match a previously recorded or
 // reproducible output. A filename alone is insufficient evidence.
-func recoverModulePageHashes(baseDir, indexHash string, present map[string][]byte, moduleOpts modules.Options, renderOpts render.PageOptions) (map[string]string, error) {
+func recoverModulePageHashes(baseDir, indexHash string, present map[string][]byte, cfg config.Config, renderOpts render.PageOptions) (map[string]string, error) {
 	managed := make(map[string]string)
 	match := func(page, hash string) {
 		if content, ok := present[page]; ok && update.HashBytes(content) == hash {
@@ -94,10 +95,31 @@ func recoverModulePageHashes(baseDir, indexHash string, present map[string][]byt
 	if previous.State.IndexHash != indexHash {
 		return nil, fmt.Errorf("persisted index changed after planning: %s != %s", previous.State.IndexHash, indexHash)
 	}
-	selection := modules.Select(previous.Snapshot(), moduleOpts)
-	match(IndexPage, update.HashBytes([]byte(render.IndexMarkdown(previous, selection, renderOpts))))
+	links, err := cfg.Links.Resolve()
+	if err != nil {
+		return nil, err
+	}
+	selection := modules.Select(previous.Snapshot(), ModuleOptions(cfg))
+	settings := cfg.ResolvedDiagrams()
+	settings.Enabled = true
+	diagrams := diagram.Build(selection, previous.Imports, settings)
+	matchPage := func(page, markdown string) {
+		match(page, update.HashBytes([]byte(markdown)))
+		if embed := diagrams.EmbedFor(page); embed != "" {
+			match(page, update.HashBytes([]byte(insertDiagram(page, markdown, embed))))
+		}
+	}
+	matchRendered := func(page, markdown string) {
+		matchPage(page, markdown)
+		if links.Style != "" {
+			if styled, err := render.PageLinks(markdown, cfg.WikiDir, page, index.Head(previous.Git), links); err == nil {
+				matchPage(page, styled)
+			}
+		}
+	}
+	matchRendered(IndexPage, render.IndexMarkdown(previous, selection, renderOpts))
 	for _, module := range selection.Modules {
-		match(module.Page, update.HashBytes([]byte(render.ModuleMarkdown(previous, module, selection, renderOpts, ""))))
+		matchRendered(module.Page, render.ModuleMarkdown(previous, module, selection, renderOpts, ""))
 	}
 	return managed, nil
 }
