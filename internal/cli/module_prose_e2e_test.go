@@ -68,6 +68,31 @@ func TestE2EModuleProseScopesGenerationAndDiscardsRejectedFragment(t *testing.T)
 	}
 }
 
+func TestE2EProseImageValidationRepairsArchitectureAndModules(t *testing.T) {
+	repo := moduleRepo(t, false)
+	repo.write("main.go", "package main\n\nfunc main() {}\n")
+	repo.write(diagramWiki+"assets/logo.svg", "fixture logo")
+	log := installModuleProseFake(t)
+	t.Setenv("AGENTWIKI_MODULE_MODE", "image-repair")
+	for _, page := range []string{"architecture.md", "modules/a.md"} {
+		repo.mustRun("generate", "--harness", "codex", "--pages", page)
+		assertModuleProseCalls(t, log, page+" initial\n"+page+" repair\n")
+		if body := repo.read(diagramWiki + page); !strings.Contains(body, "assets/logo.svg") || strings.Contains(body, "missing.svg") {
+			t.Fatalf("expected repaired image in %s, got %s", page, body)
+		}
+	}
+	t.Setenv("AGENTWIKI_MODULE_MODE", "image-discard")
+	stdout, stderr, code := repo.run("generate", "--harness", "codex", "--pages", "modules/a.md", "--json")
+	if code != 2 || !strings.Contains(stdout, "image file is missing") {
+		t.Fatalf("generate code=%d stdout=%s stderr=%s, want a discarded overview", code, stdout, stderr)
+	}
+	assertModuleProseCalls(t, log, "modules/a.md initial\nmodules/a.md repair\n")
+	if body := repo.read(diagramWiki + "modules/a.md"); !strings.Contains(body, render.OverviewPlaceholder) || strings.Contains(body, "missing.svg") {
+		t.Fatal("discarded image was written into the module")
+	}
+	repo.mustRun("verify", "--strict")
+}
+
 func TestE2EModuleProseUpdateRetiresLinksFromCachedOverviews(t *testing.T) {
 	for _, harnessName := range []string{"none", "codex"} {
 		t.Run(harnessName, func(t *testing.T) {
@@ -172,7 +197,7 @@ prompt=$(cat)
 page=$(printf '%s\n' "$prompt" | sed -n 's/^Requested page: //p' | head -n 1)
 purpose=initial
 case "$prompt" in
-  *'Repair the rejected fragment'*) purpose=repair ;;
+  *'Repair the rejected fragment'*|*'You are repairing one AgentWiki harness draft'*) purpose=repair ;;
 esac
 printf '%s %s\n' "$page" "$purpose" >> "$AGENTWIKI_MODULE_CALLS"
 case "$page" in
@@ -185,7 +210,11 @@ case "$page" in
     fi
     if [ "$AGENTWIKI_MODULE_MODE" = 'link-b' ]; then
       printf '%s\n' '' '[Module B](modules/b.md)'
-    fi ;;
+    fi
+    case "$AGENTWIKI_MODULE_MODE/$purpose" in
+      image-repair/initial) printf '%s\n' '' '![Logo](missing.svg)' ;;
+      image-repair/repair) printf '%s\n' '' '![Logo](assets/logo.svg)' ;;
+    esac ;;
   modules/a.md)
     case "$AGENTWIKI_MODULE_MODE/$purpose" in
       reject/initial) printf '%b\n' '\140a/a.go\140 — \140One\140 func (\140b/b.go:3-3\140)' ;;
@@ -193,6 +222,8 @@ case "$page" in
       empty/initial) exit 0 ;;
       fatal/*) exit 9 ;;
       module-link-b/*) printf '%b\n' 'Module A overview cites \140a/a.go:1-2\140.' '' '[Module B](b.md)' ;;
+      image-repair/initial|image-discard/*) printf '%b\n' 'Module A overview cites \140a/a.go:1-2\140.' '' '![Logo](missing.svg)' ;;
+      image-repair/repair) printf '%b\n' 'Module A overview cites \140a/a.go:1-2\140.' '' '![Logo](../assets/logo.svg)' ;;
       *) printf '%b\n' 'Module A overview cites \140a/a.go:1-2\140.' ;;
     esac ;;
   modules/b.md) printf '%b\n' 'Module B overview cites \140b/b.go:1-2\140.' ;;

@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	quickstartGenerator   = "quickstart/v1"
+	quickstartGenerator   = "quickstart/v2"
 	sourceMapGenerator    = "source-map/v1"
 	architectureGenerator = "architecture/v1"
-	indexGenerator        = "index/v2"
+	indexGenerator        = "index/v3"
 	moduleGenerator       = "module/v1"
 )
 
@@ -43,6 +43,12 @@ func GeneratorVersions(snapshots []index.Snapshot, cfg config.Config) map[string
 		for _, module := range modules.Select(snapshot, ModuleOptions(cfg)).Modules {
 			versions[module.Page] = moduleGenerator
 			versions[diagram.ModulePath(module.Slug)] = diagramGenerator
+		}
+	}
+	for page := range versions {
+		if diagram.IsPath(page) {
+			versions[diagram.ImagePath(page, "svg")] = imageGenerator
+			versions[diagram.ImagePath(page, "png")] = imageGenerator
 		}
 	}
 	return versions

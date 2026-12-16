@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/markup"
 )
 
 func SymbolTSV(idx index.Loaded) string {
@@ -151,7 +152,7 @@ func writeGitSummary(b *strings.Builder, idx index.Loaded) {
 // derived from the on-disk index, keeping generate pure.
 func writeOrientation(b *strings.Builder, idx index.Loaded) {
 	b.WriteString("## What is this repo\n\n")
-	if summary := strings.TrimSpace(idx.Repo.ReadmeSummary); summary != "" {
+	if summary := markup.WithoutImages(idx.Repo.ReadmeSummary); summary != "" {
 		b.WriteString(summary + "\n\n")
 	} else {
 		b.WriteString("No README summary was found.\n\n")

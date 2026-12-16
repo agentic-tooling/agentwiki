@@ -9,13 +9,17 @@ import (
 
 	"github.com/agentic-tooling/agentwiki/internal/harness"
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
 
 const redactedInvalidDraft = "[redacted: prior invalid harness draft is not persisted]"
 
-func runValidatedHarness(ctx context.Context, h harness.Harness, request harness.RunRequest, idx index.Loaded) (harness.RunResult, *harnessAudit, error) {
+func runValidatedHarness(ctx context.Context, h harness.Harness, request harness.RunRequest, idx index.Loaded, knownPages map[string]struct{}) (harness.RunResult, *harnessAudit, error) {
 	return runHarnessWithRepair(ctx, h, request, func(markdown string) error {
-		return validateHarnessMarkdown(request.Page, markdown, idx)
+		if err := validateHarnessMarkdown(request.Page, markdown, idx); err != nil {
+			return err
+		}
+		return verify.ValidatePageImages(request.Page, []byte(markdown), knownPages)
 	}, 0)
 }
 

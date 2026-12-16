@@ -134,7 +134,7 @@ func modulePageRemovals(present map[string][]byte, selection modules.Selection, 
 	}
 	var pages, removals []string
 	for page := range present {
-		if page == IndexPage || strings.HasPrefix(page, "modules/") {
+		if page == IndexPage || (strings.HasPrefix(page, "modules/") && strings.EqualFold(path.Ext(page), ".md")) {
 			pages = append(pages, page)
 		}
 	}

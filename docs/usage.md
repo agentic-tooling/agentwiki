@@ -466,7 +466,35 @@ removes the generated embeds and their previously managed text files. A
 handwritten file at a generated path is reported as a conflict and preserved.
 `update --plan --json` lists affected `.mmd` paths under `diagrams`. Strict
 verification checks each sidecar and embed against the persisted import graph.
-Updating a diagram uses the index only.
+Updating Mermaid source uses the index only.
+
+To embed images, install a Mermaid renderer separately and configure its
+command template. The executable must resolve outside the checkout.
+
+```yaml
+diagrams:
+  renderer: "mmdc -i {input} -o {output} -b transparent"
+  format: svg
+```
+
+Set the exact template in your own environment to authorize it for both
+`generate` and `update`. For a single run, pass that same quoted template
+with `--allow-renderer`. AgentWiki requires approval before running a
+renderer because a checkout can supply its own configuration.
+
+```sh
+export AGENTWIKI_ALLOWED_RENDERER='mmdc -i {input} -o {output} -b transparent'
+```
+
+AgentWiki passes arguments directly to the renderer and substitutes temporary
+paths for `{input}` and `{output}`. Choose `svg` (the default) or `png`.
+Pages display the image above a collapsed Mermaid block. An image is reused
+when the Mermaid source, template, output format, and cached bytes still match.
+Strict verification checks that local image references resolve within the wiki.
+
+Use `generate --no-render` to write fenced Mermaid for one run and retain
+current cached images for later use. A renderer failure leaves the previous
+wiki and index in place.
 
 ## Configuration
 
@@ -497,6 +525,8 @@ links:
 diagrams:
   enabled: true
   max_nodes: 30
+  renderer: ""
+  format: "svg"
 ```
 
 The `modules` block controls which directories get their own page:

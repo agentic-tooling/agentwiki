@@ -25,6 +25,9 @@ type GenerateOptions struct {
 	Config       config.Config
 	DryRun       bool
 	PagesPattern string
+	Render       RenderOptions
+	// Snapshot is a freshly collected index to publish with rendered artifacts.
+	Snapshot *index.Snapshot
 	// Version is the agentwiki version stamped into the index.md footer.
 	Version string
 }
@@ -59,13 +62,28 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 		cfg = config.Default()
 	}
 	baseDir := filepath.Join(opts.Root, filepath.FromSlash(cfg.WikiDir))
-	idx, err := index.Load(baseDir)
+	indexDir := baseDir
+	var stageDir string
+	if opts.Snapshot != nil {
+		var err error
+		stageDir, err = os.MkdirTemp(baseDir, ".generate-stage-*")
+		if err != nil {
+			return GenerateResult{}, err
+		}
+		defer func() { _ = os.RemoveAll(stageDir) }()
+		if _, err := index.WriteSnapshot(stageDir, *opts.Snapshot, time.Now().UTC()); err != nil {
+			return GenerateResult{}, fmt.Errorf("stage generated index: %w", err)
+		}
+		indexDir = stageDir
+	}
+	idx, err := index.Load(indexDir)
 	if err != nil {
 		return GenerateResult{}, err
 	}
 	moduleOpts := ModuleOptions(cfg)
 	selection := modules.Select(idx.Snapshot(), moduleOpts)
-	diagrams := diagram.Build(selection, idx.Imports, cfg.ResolvedDiagrams())
+	settings := cfg.ResolvedDiagrams()
+	diagrams := diagram.Build(selection, idx.Imports, settings)
 	names := append([]string{IndexPage, "quickstart.md", "source-map.md"}, selection.Pages()...)
 	if selected != nil {
 		names = append(names, ArchitecturePage)
@@ -90,11 +108,12 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 			diagramNames = append(diagramNames, name)
 		}
 	}
-	if len(pages) == 0 && len(diagramNames) == 0 {
+	imageNames := imageNamesForGeneration(diagrams, settings, nil, opts.PagesPattern, opts.Render)
+	if len(pages) == 0 && len(diagramNames) == 0 && len(imageNames) == 0 {
 		return GenerateResult{}, fmt.Errorf("no generated pages match %q", opts.PagesPattern)
 	}
 	sort.Strings(pages)
-	result := GenerateResult{Pages: pages, DiagramsWritten: diagramNames, ProseDiscarded: []ProseDiscard{}, DiagramsRendered: []string{}}
+	result := GenerateResult{Pages: pages, DiagramsWritten: slices.Concat(diagramNames, imageNames), ProseDiscarded: []ProseDiscard{}, DiagramsRendered: []string{}}
 	if opts.DryRun {
 		return result, nil
 	}
@@ -105,7 +124,7 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 		return GenerateResult{}, err
 	}
 	// Preserve the initial deterministic wiki on a failed architecture run.
-	if len(present) == 0 && selected != nil && opts.PagesPattern == "" {
+	if len(present) == 0 && selected != nil && opts.PagesPattern == "" && (opts.Render.NoRender || !settings.RendersImages()) {
 		if _, err := GenerateNone(ctx, opts); err != nil {
 			return GenerateResult{}, err
 		}
@@ -123,9 +142,26 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 		return GenerateResult{}, fmt.Errorf("load page dependencies: %w", err)
 	}
 	managed := managedModulePageHashes(previous)
-	dependencyMissing := errors.Is(err, os.ErrNotExist)
-	if dependencyMissing {
-		managed, err = recoverModulePageHashes(baseDir, idx.State.IndexHash, present, cfg, renderOpts)
+	recoverOwnership := errors.Is(err, os.ErrNotExist) && len(present) > 0
+	previousIndex := idx
+	if recoverOwnership && stageDir != "" {
+		// Initialization creates the index directory. Only a persisted state
+		// file indicates that there is previous index data to recover against.
+		_, stateErr := os.Lstat(filepath.Join(baseDir, "state.json"))
+		switch {
+		case errors.Is(stateErr, os.ErrNotExist):
+			recoverOwnership = false
+		case stateErr != nil:
+			return GenerateResult{}, fmt.Errorf("inspect previous index state: %w", stateErr)
+		default:
+			previousIndex, err = index.Load(baseDir)
+			if err != nil {
+				return GenerateResult{}, fmt.Errorf("load previous index for dependency recovery: %w", err)
+			}
+		}
+	}
+	if recoverOwnership {
+		managed, err = recoverModulePageHashes(baseDir, previousIndex.State.IndexHash, present, cfg, renderOpts)
 		if err != nil {
 			return GenerateResult{}, err
 		}
@@ -141,8 +177,13 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 			delete(present, page)
 		}
 	}
-	managedDiagrams := managedDiagramHashes(baseDir, idx, cfg, previous, present, dependencyMissing)
+	managedDiagrams := managedDiagramHashes(baseDir, previousIndex, cfg, previous, present, recoverOwnership)
+	var managedImages []string
 	for name := range managedDiagrams {
+		if diagram.IsImagePath(name) {
+			managedImages = append(managedImages, name)
+			continue
+		}
 		if _, expected := diagrams[name]; !expected && diagramSelected(name) {
 			diagramNames = append(diagramNames, name)
 		}
@@ -153,6 +194,12 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 		return GenerateResult{}, err
 	}
 	removals = append(removals, staged.retired...)
+	imageNames = imageNamesForGeneration(diagrams, settings, managedImages, opts.PagesPattern, opts.Render)
+	images, err := prepareImages(opts.Root, baseDir, diagrams, settings, imageNames, previous, managedDiagrams, present, opts.Render)
+	if err != nil {
+		return GenerateResult{}, err
+	}
+	removals = append(removals, images.retired...)
 	result.DiagramsWritten = append([]string{}, staged.changed...)
 	regenerate := make(map[string]bool)
 	if selected != nil {
@@ -163,8 +210,9 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 	candidates, audit, err := buildCandidates(ctx, candidateOptions{
 		Root: opts.Root, BaseDir: baseDir, IndexDir: filepath.Join(baseDir, "index"), WikiDir: cfg.WikiDir,
 		Config: cfg, Index: idx, Selection: selection, RenderOpts: renderOpts,
-		Diagrams: diagrams,
-		Pages:    pages, KnownPages: candidatePageSet(present, pages), RegenerateProse: regenerate,
+		Diagrams:      diagrams,
+		DiagramImages: images.embeds,
+		Pages:         pages, KnownPages: candidatePageSet(present, pages, images.jobs), RegenerateProse: regenerate,
 		Harness: selected, Model: model, Timeout: timeout,
 	})
 	if err != nil {
@@ -186,13 +234,37 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 			result.ProseDiscarded = append(result.ProseDiscarded, *candidate.Discard)
 		}
 	}
+	imageCandidates, rendered, err := images.render(ctx, opts.Root, baseDir, idx, opts.Render, present)
+	if err != nil {
+		return GenerateResult{}, withAuditError(baseDir, audit, err)
+	}
+	result.DiagramsRendered = append(result.DiagramsRendered, rendered...)
+	for _, candidate := range imageCandidates {
+		documents[candidate.Name] = candidate.Markdown
+		dependencies = append(dependencies, candidate.Dependency)
+	}
 	if _, err := verifyCandidateWiki(cfg, idx, selection, diagrams, present); err != nil {
 		return GenerateResult{}, withAuditError(baseDir, audit, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return GenerateResult{}, withAuditError(baseDir, audit, err)
 	}
-	rollback, err := commitPagesAndDependencies(baseDir, documents, dependencies, removals)
+	var rollback func() error
+	if stageDir == "" {
+		rollback, err = commitPagesAndDependencies(baseDir, documents, dependencies, removals)
+	} else {
+		merged, mergeErr := update.PrepareMergedDependencies(baseDir, dependencies)
+		if mergeErr != nil {
+			return GenerateResult{}, withAuditError(baseDir, audit, mergeErr)
+		}
+		var changed []string
+		for name := range documents {
+			changed = append(changed, name)
+		}
+		sort.Strings(changed)
+		all := slices.Concat(candidates, staged.candidates, imageCandidates)
+		rollback, err = commitStagedUpdate(baseDir, stageDir, all, changed, removals, update.RemovePages(merged, removals))
+	}
 	if err != nil {
 		return GenerateResult{}, withAuditError(baseDir, audit, err)
 	}
@@ -213,13 +285,16 @@ func matchesPage(pattern, page string) (bool, error) {
 	return matches, nil
 }
 
-func candidatePageSet(existing map[string][]byte, planned []string) map[string]struct{} {
-	known := make(map[string]struct{}, len(existing)+len(planned))
+func candidatePageSet(existing map[string][]byte, planned []string, imageJobs []imageJob) map[string]struct{} {
+	known := make(map[string]struct{}, len(existing)+len(planned)+len(imageJobs))
 	for page := range existing {
 		known[page] = struct{}{}
 	}
 	for _, page := range planned {
 		known[page] = struct{}{}
+	}
+	for _, job := range imageJobs {
+		known[job.path] = struct{}{}
 	}
 	return known
 }

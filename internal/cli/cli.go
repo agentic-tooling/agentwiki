@@ -29,10 +29,10 @@ import (
 
 const usage = `agentwiki init      [--wiki-dir DIR] [--harness NAME] [--model MODEL] [--timeout DURATION] [--no-agent-files] [--force]
 agentwiki scan      [--json] [--changed-only] [--language LANG]
-agentwiki generate  [--harness claude|codex|opencode|none] [--model MODEL] [--timeout DURATION] [--dry-run] [--no-scan] [--pages GLOB] [--no-prose] [--json]
+agentwiki generate  [--harness claude|codex|opencode|none] [--model MODEL] [--timeout DURATION] [--dry-run] [--no-scan] [--pages GLOB] [--no-prose] [--no-render] [--allow-renderer TEMPLATE] [--json]
 agentwiki verify    [--strict] [--json]
 agentwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
-agentwiki update [--plan] [--json] [--timeout DURATION]
+agentwiki update [--plan] [--json] [--timeout DURATION] [--allow-renderer TEMPLATE]
 agentwiki project   init|add|show|collect|verify|generate|data-flow|infrastructure|export [--docs DIR] [ID]
 agentwiki version
 `
@@ -94,6 +94,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	planOnly := fs.Bool("plan", false, "show the read-only update plan")
 	jsonOut := fs.Bool("json", false, "print machine-readable plan")
 	timeoutValue := fs.String("timeout", "", "per-harness invocation timeout, e.g. 2m30s")
+	allowedRenderer := fs.String("allow-renderer", os.Getenv("AGENTWIKI_ALLOWED_RENDERER"), "approve this exact diagram renderer template")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -189,6 +190,10 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		writePlan(stdout, updatePlan)
 		return 0
 	}
+	if err := wiki.PreflightDiagramPaths(wiki.GenerateOptions{Root: root, Config: cfg}, current); err != nil {
+		_, _ = fmt.Fprintf(stderr, "update: %v\n", err)
+		return 1
+	}
 	if updatePlan.AlreadyCurrent {
 		if *jsonOut {
 			result := wiki.UpdateResult{Command: "update", AlreadyCurrent: true, EvaluatedPages: []string{}, ChangedPages: []string{}}
@@ -229,6 +234,7 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	result, err := wiki.ApplyUpdate(ctx, wiki.UpdateOptions{
 		Root: root, Config: cfg, Current: current, Plan: updatePlan, Dependencies: dependencies,
 		DependencyValid: dependencyErr == nil, Harness: selectedHarness, Model: cfg.Model, Timeout: resolvedTimeout,
+		Render: wiki.RenderOptions{AllowedTemplate: *allowedRenderer, Timeout: resolvedTimeout},
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "update: %v\n", err)
@@ -251,6 +257,9 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if len(result.RemovedDiagrams) > 0 {
 		fmt.Fprintf(stdout, "update: removed diagrams %s\n", strings.Join(result.RemovedDiagrams, ", "))
+	}
+	if len(result.DiagramsRendered) > 0 {
+		_, _ = fmt.Fprintf(stdout, "update: rendered diagrams %s\n", strings.Join(result.DiagramsRendered, ", "))
 	}
 	fmt.Fprintf(stdout, "update: verified %d pages with %d warnings\n", result.Verification.Pages, len(result.Verification.Warnings))
 	for _, item := range result.ProseDiscarded {
@@ -320,7 +329,7 @@ func applySuccessfulStateFallback(baseDir string, dependencies update.Dependency
 func sameMarkdownOutputs(left, right map[string]string) bool {
 	subset := func(a, b map[string]string) bool {
 		for name, hash := range a {
-			if !diagram.IsPath(name) && b[name] != hash {
+			if !diagram.IsArtifactPath(name) && b[name] != hash {
 				return false
 			}
 		}
@@ -549,6 +558,8 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	noScan := fs.Bool("no-scan", false, "skip scan before generation")
 	pagesPattern := fs.String("pages", "", "generate only wiki paths matching the glob")
 	noProse := fs.Bool("no-prose", false, "write deterministic content without the harness")
+	noRender := fs.Bool("no-render", false, "embed diagram source without rendering images")
+	allowedRenderer := fs.String("allow-renderer", os.Getenv("AGENTWIKI_ALLOWED_RENDERER"), "approve this exact diagram renderer template")
 	jsonOut := fs.Bool("json", false, "print machine-readable generation results")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -589,6 +600,10 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "generate: %v\n", err)
 		return 2
 	}
+	genOpts := wiki.GenerateOptions{
+		Root: root, Config: cfg, DryRun: *dryRun, PagesPattern: *pagesPattern,
+		Render: wiki.RenderOptions{NoRender: *noRender, AllowedTemplate: *allowedRenderer, Timeout: resolvedTimeout},
+	}
 	if !*noScan {
 		snapshot, err := scanner.Collect(ctx, scanner.Options{Root: root, Config: cfg})
 		if err != nil {
@@ -596,24 +611,31 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 			return 1
 		}
 		if !*dryRun {
-			if err := wiki.PreflightDiagramPaths(wiki.GenerateOptions{Root: root, Config: cfg, PagesPattern: *pagesPattern}, snapshot); err != nil {
+			if err := wiki.PreflightDiagramPaths(genOpts, snapshot); err != nil {
 				fmt.Fprintf(stderr, "generate: %v\n", err)
 				return 1
 			}
 		}
-		baseDir := filepath.Join(root, filepath.FromSlash(cfg.WikiDir))
-		if _, err := index.WriteSnapshot(baseDir, snapshot, time.Now().UTC()); err != nil {
-			fmt.Fprintf(stderr, "generate: scan: write index: %v\n", err)
-			return 1
+		if !*dryRun && !*noRender && cfg.ResolvedDiagrams().RendersImages() {
+			genOpts.Snapshot = &snapshot
+		} else {
+			baseDir := filepath.Join(root, filepath.FromSlash(cfg.WikiDir))
+			if _, err := index.WriteSnapshot(baseDir, snapshot, time.Now().UTC()); err != nil {
+				_, _ = fmt.Fprintf(stderr, "generate: scan: write index: %v\n", err)
+				return 1
+			}
 		}
 	}
 	var result wiki.GenerateResult
 	switch selectedHarness {
 	case "none":
-		result, err = wiki.GenerateNone(ctx, wiki.GenerateOptions{Root: root, Config: cfg, DryRun: *dryRun, PagesPattern: *pagesPattern})
+		result, err = wiki.GenerateNone(ctx, genOpts)
 	case "claude", "codex", "opencode":
 		selected := generationHarness(selectedHarness)
-		harnessOpts := wiki.HarnessOptions{Root: root, Config: cfg, DryRun: *dryRun, Harness: selected, Model: selectedModel, Timeout: resolvedTimeout, PagesPattern: *pagesPattern}
+		harnessOpts := wiki.HarnessOptions{
+			Root: root, Config: cfg, DryRun: *dryRun, Harness: selected, Model: selectedModel,
+			Timeout: resolvedTimeout, PagesPattern: *pagesPattern, Render: genOpts.Render, Snapshot: genOpts.Snapshot,
+		}
 		needsHarness := true
 		if !*dryRun && *pagesPattern != "" {
 			preview := harnessOpts
@@ -659,7 +681,7 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	} else if *dryRun {
 		fmt.Fprintf(stdout, "generate: would write %s\n", strings.Join(slices.Concat(result.Pages, result.DiagramsWritten), ", "))
 	} else {
-		fmt.Fprintf(stdout, "generate: wrote %s\n", strings.Join(slices.Concat(result.Pages, result.DiagramsWritten), ", "))
+		_, _ = fmt.Fprintf(stdout, "generate: wrote %s\n", strings.Join(slices.Concat(result.Pages, result.DiagramsWritten, result.DiagramsRendered), ", "))
 		for _, item := range result.ProseDiscarded {
 			fmt.Fprintf(stderr, "generate: discarded prose for %s: %s\n", item.Page, item.Reason)
 		}

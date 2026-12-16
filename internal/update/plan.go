@@ -131,7 +131,7 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 			}
 		}
 		for _, page := range sortedUnique(pages) {
-			if !diagram.IsPath(page) {
+			if !diagram.IsArtifactPath(page) {
 				plan.Pages = append(plan.Pages, PagePlan{Page: page, Reasons: []Reason{{Code: opts.FallbackReason, Input: page}}})
 			}
 		}
