@@ -1,65 +1,80 @@
 # AgentWiki Releases
 
-AgentWiki releases are built from strict Git tags named `vX.Y.Z`. There is no
-committed `VERSION` file. The first release is `v0.0.1`.
+Choose a [published release](https://github.com/agentic-tooling/agentwiki/releases)
+for your platform. The commands below use `v0.10.0`. Substitute another
+published tag to pin a different version.
 
 ## Install Verified Downloads
 
-Linux and macOS releases include `install.sh`. The installer detects the host
-OS and architecture, downloads the matching archive and `SHA256SUMS`, verifies
-the archive before extraction, checks that the archive contains only
-`agentwiki`, `LICENSE`, and `INSTALL.md`, and installs without `sudo` by
-default.
+The prebuilt CLI needs Git for repository operations. You can generate a
+local wiki without Go, a C compiler, or a coding agent. See
+[Word export](docx-export.md) for the optional document tools.
 
-Verify the installer before executing it:
+### Linux and macOS
 
-```sh
-version=v0.0.1
-base_url="https://github.com/agentic-tooling/agentwiki/releases/download/$version"
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-
-curl -fsSL "$base_url/install.sh" -o "$tmp/install.sh"
-curl -fsSL "$base_url/SHA256SUMS" -o "$tmp/SHA256SUMS"
-
-count=$(awk '$2 == "install.sh" { count++ } END { print count + 0 }' "$tmp/SHA256SUMS")
-expected=$(awk '$2 == "install.sh" { print $1 }' "$tmp/SHA256SUMS")
-[ "$count" -eq 1 ]
-case "$expected" in
-  ""|*[!0123456789abcdef]*) exit 1 ;;
-esac
-[ "${#expected}" -eq 64 ]
-
-if command -v sha256sum >/dev/null 2>&1; then
-  actual=$(sha256sum "$tmp/install.sh" | awk '{ print $1 }')
-else
-  actual=$(shasum -a 256 "$tmp/install.sh" | awk '{ print $1 }')
-fi
-[ "$expected" = "$actual" ]
-
-sh "$tmp/install.sh" --version "$version"
-```
-
-Choose a user-local install directory explicitly:
+Run this block as a unit. It downloads the installer and checks its SHA-256
+against the release manifest before running it. The installer detects your
+platform and verifies the archive before extracting the binary.
 
 ```sh
-sh "$tmp/install.sh" --version "$version" --install-dir "$HOME/.local/bin"
+(
+  set -eu
+  version=v0.10.0
+  base_url="https://github.com/agentic-tooling/agentwiki/releases/download/$version"
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL "$base_url/install.sh" -o "$tmp/install.sh"
+  curl -fsSL "$base_url/SHA256SUMS" -o "$tmp/SHA256SUMS"
+
+  count=$(awk '$2 == "install.sh" { count++ } END { print count + 0 }' "$tmp/SHA256SUMS")
+  [ "$count" -eq 1 ]
+  expected=$(awk '$2 == "install.sh" { print $1 }' "$tmp/SHA256SUMS")
+  case "$expected" in
+    ""|*[!0123456789abcdef]*) exit 1 ;;
+  esac
+  [ "${#expected}" -eq 64 ]
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$tmp/install.sh" | awk '{ print $1 }')
+  else
+    actual=$(shasum -a 256 "$tmp/install.sh" | awk '{ print $1 }')
+  fi
+  [ "$expected" = "$actual" ] || { echo "Installer checksum mismatch" >&2; exit 1; }
+  sh "$tmp/install.sh" --version "$version" --install-dir "$HOME/.local/bin"
+)
 ```
 
-The installer independently downloads `SHA256SUMS` again and verifies the
-selected native archive before extraction. A shorter `curl ... | sh` style
-command is convenient, but it executes the installer before verifying the
-installer asset itself.
-
-Windows releases are archive-only. Download
-`agentwiki-v0.0.1-windows-amd64.zip`, verify it against `SHA256SUMS`, extract
-`agentwiki.exe`, and put it on `PATH`.
-
-Source installs remain supported:
+Add the install directory to your shell's `PATH` and confirm the version.
 
 ```sh
-go install github.com/agentic-tooling/agentwiki/cmd/agentwiki@v0.0.1
+export PATH="$HOME/.local/bin:$PATH"
+agentwiki --version
 ```
+
+### Windows
+
+Download `agentwiki-v0.10.0-windows-amd64.zip` and `SHA256SUMS` from the same
+release. Compare the archive's SHA-256 with the matching line in the manifest.
+After it matches, extract `agentwiki.exe`, place it on `PATH`, and run
+`agentwiki --version`.
+
+Use PowerShell to display both digests.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -Path .\agentwiki-v0.10.0-windows-amd64.zip
+Select-String -Path .\SHA256SUMS -Pattern ' agentwiki-v0\.10\.0-windows-amd64\.zip$'
+```
+
+### From source
+
+With [Go and a C toolchain](development.md#requirements) installed, you can
+build the tagged version directly.
+
+```sh
+CGO_ENABLED=1 go install github.com/agentic-tooling/agentwiki/cmd/agentwiki@v0.10.0
+```
+
+Continue with [your first wiki](usage.md) or
+[a shared documentation repository](project-documentation.md).
 
 ## Release Assets
 
@@ -169,7 +184,9 @@ for the exact tag.
 
 ## Container Images
 
-Release containers are published to:
+The release workflow pushes images to the following package. Package access
+is separate from repository access. See [running a published image](container.md#published-images)
+for authentication and a local build option.
 
 ```text
 ghcr.io/agentic-tooling/agentwiki

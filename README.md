@@ -1,47 +1,41 @@
 # AgentWiki
 
-AgentWiki is a local-first Go CLI that builds a deterministic, inspectable
-repository index, generates an evidence-backed Markdown wiki with an installed
-coding-agent CLI, and verifies generated citations against real source.
+AgentWiki turns a Git repository into a Markdown wiki for you and your coding
+agents. Find the handler behind a route, see which modules depend on each
+other, and follow citations back to the source.
 
-The useful path is short:
+[Install AgentWiki](docs/releases.md#install-verified-downloads), then try it
+inside a Git repository. This first run works offline.
 
 ```sh
-agentwiki init --harness opencode
+agentwiki init --harness none
 agentwiki generate
-agentwiki agents install --target codex
 agentwiki verify --strict
 ```
 
-`generate` scans automatically, writes deterministic `index.md`,
-`quickstart.md`, `source-map.md`, and a `modules/<slug>.md` page per qualifying
-directory. The wiki embeds Mermaid diagrams derived from indexed imports. A
-configured harness writes `architecture.md` and an overview for each module.
-`agents install` adds repository instructions so future agent sessions start
-from the wiki and index before broad source exploration.
+Open `.agentwiki/wiki/index.md` to explore the codebase. You can also
+[give your coding agent the same starting point](docs/usage.md#install-agent-instructions).
+
+**Working across repositories?** Keep one shared project wiki in Git.
+Document how data moves between components, add infrastructure diagrams,
+and export a Word review from the same Markdown.
+[See an example](examples/review-docx/projects/invoice/review.md).
 
 ## Docs
 
-- [Using AgentWiki](docs/usage.md) - installation, first-run workflows,
-  harnesses, updates, verification, and configuration.
-- [Shared Project Documentation](docs/project-documentation.md) - catalog
-  and review projects that span one or more source repositories.
-- [Word Export](docs/docx-export.md) - export approved project reviews from a
-  documentation-only checkout.
-- [Releases](docs/releases.md) - verified downloads, release automation,
-  recovery, and exact container tags.
-- [Development](docs/development.md) - local builds, Just recipes, versioning,
-  and release build notes.
-- [Container Runtime](docs/container.md) - local Docker builds, bind mounts,
-  non-root execution, and smoke testing.
-- [Harness Troubleshooting](docs/harness-troubleshooting.md) - safe audit
-  inspection and live harness smoke tests.
+- [Using AgentWiki](docs/usage.md) — generate, update, and verify a wiki.
+- [Shared project documentation](docs/project-documentation.md) — build one review from existing checkouts.
+- [Word export](docs/docx-export.md) — turn a reviewed project into a standalone document.
+- [Releases](docs/releases.md) — download and verify a native binary.
+- [Development](docs/development.md) — build and test locally.
+- [Container runtime](docs/container.md) — run AgentWiki with Docker.
+- [Harness troubleshooting](docs/harness-troubleshooting.md) — diagnose coding agent runs.
 
 ## Status
 
-The core v0 workflow is implemented. Some reserved CLI flags and broader
-language coverage remain follow-up work; see the usage guide for details.
+AgentWiki is in active development. Symbol extraction currently focuses on
+Go, TypeScript, and JavaScript. See [current limitations](docs/usage.md#current-limitations).
 
 ## License
 
-MIT
+[MIT](LICENSE)

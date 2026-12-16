@@ -1,14 +1,14 @@
 # AgentWiki Development
 
-This document covers local contributor workflows. Normal Go commands remain
-fully supported; the `Justfile` is a convenience layer over those commands.
+Use this guide to change AgentWiki itself. To run the CLI without a build
+toolchain, [install a verified release](releases.md#install-verified-downloads).
 
 ## Requirements
 
 - Go 1.27.5 or newer
 - Git
 - A C compiler and working CGO toolchain
-- Optional: `just`
+- Optional [Just](https://just.systems/) command runner for the recipes below
 
 AgentWiki uses tree-sitter grammars compiled through CGO. Local builds, tests,
 and installs should run with `CGO_ENABLED=1`.
@@ -18,7 +18,7 @@ and installs should run with `CGO_ENABLED=1`.
 `go build` compiles a binary. `go install` compiles and installs it into
 `GOBIN`, or `$GOPATH/bin` when `GOBIN` is unset.
 
-Raw Go commands:
+Run these commands from the repository root.
 
 ```sh
 CGO_ENABLED=1 go build ./...
@@ -26,9 +26,8 @@ CGO_ENABLED=1 go build -o dist/agentwiki ./cmd/agentwiki
 CGO_ENABLED=1 go install ./cmd/agentwiki
 ```
 
-The first public release will be tag `v0.0.1`. Do not create that tag from a
-normal development workflow. Release automation and recovery are covered in
-[Releases](releases.md).
+For a local smoke test, run `./dist/agentwiki --version`. Release automation
+and recovery are covered in [Releases](releases.md).
 
 ## Just Recipes
 
@@ -59,49 +58,40 @@ behavior, see [Container Runtime](container.md).
 
 ## Versioning
 
-Git tags are the release source of truth. There is no committed `VERSION` file.
-Release tags use `vX.Y.Z`; the first release is `v0.0.1`.
+Git tags in the form `vX.Y.Z` identify releases. There is no committed
+`VERSION` file. Automation can increment the minor or patch version within
+v0. A major release requires the project owner's decision and a
+[release policy change](releases.md#manual-tags-and-backfill).
 
-AgentWiki exposes both forms:
+Both version commands work outside a repository and before initialization.
 
 ```sh
 agentwiki --version
 agentwiki version
 ```
 
-The two commands are identical, write only to stdout, and work outside Git
-repositories and before `agentwiki init`.
-
-Version resolution follows this order:
+AgentWiki checks the following sources in order.
 
 1. Release linker override, when set to a non-`dev` value.
-2. Go module build info `Main.Version`, for installs like
-   `go install github.com/agentic-tooling/agentwiki/cmd/agentwiki@v0.0.1`.
+2. A non-development Go module version, such as the tag from
+   `go install github.com/agentic-tooling/agentwiki/cmd/agentwiki@v0.10.0`.
 3. VCS build info as `devel-<12-char revision>` plus `+dirty` when modified.
-4. Fallback `dev`.
+4. Remaining Go module build information, including a pseudo-version when
+   available, then `dev`.
 
 Tagged module installs keep the Go toolchain's recognizable tag form, such as
-`v0.0.1`. Release builds that set `Version=v0.0.1` render as `0.0.1`, which is
+`v0.10.0`. Release builds that set `Version=v0.10.0` render as `0.10.0`, which is
 the user-facing release version.
 
 ## Release Build Variables
 
-The build-info package exposes linker variables:
+The release workflow sets three linker variables.
 
 - `github.com/agentic-tooling/agentwiki/internal/buildinfo.Version`
 - `github.com/agentic-tooling/agentwiki/internal/buildinfo.Commit`
 - `github.com/agentic-tooling/agentwiki/internal/buildinfo.BuildTime`
 
-Example release-style build:
-
-```sh
-CGO_ENABLED=1 go build \
-  -ldflags "-X github.com/agentic-tooling/agentwiki/internal/buildinfo.Version=v0.0.1" \
-  -o dist/agentwiki ./cmd/agentwiki
-```
-
-Local contributor builds should not set these release linker flags. That keeps
-local binaries from masquerading as release builds.
+Leave these flags unset for local work so the version identifies your checkout.
 
 For native release artifacts, checksums, installer behavior, and publication
 workflow details, see [Releases](releases.md).
