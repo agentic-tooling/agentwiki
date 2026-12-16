@@ -1209,7 +1209,7 @@ func TestCurrentPageOutputsRejectsSymlink(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(baseDir, "wiki", "quickstart.md")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if _, err := currentPageOutputs(baseDir, []update.PageDependency{{Page: "quickstart.md"}}); err == nil || !strings.Contains(err.Error(), "real regular file") {
+	if _, _, err := currentPageOutputs(baseDir, []update.PageDependency{{Page: "quickstart.md"}}); err == nil || !strings.Contains(err.Error(), "real regular file") {
 		t.Fatalf("currentPageOutputs error = %v, want symlink refusal", err)
 	}
 }

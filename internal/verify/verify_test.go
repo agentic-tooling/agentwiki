@@ -42,6 +42,76 @@ func TestParseMarkdownCitations(t *testing.T) {
 	assertCitation(t, citations[2], "routes.ts", 12, 12, "")
 }
 
+func TestParseMarkdownPreservesAllPathsInSymbolCitations(t *testing.T) {
+	content := []byte("`a/a.go` — `One` func (`b/b.go:3-3`)\n" +
+		"`a/a.go` — `One` func with `b/b.go:4-4` (`./a/a.go:3-3`)")
+	const page = "modules/a.md"
+	citations := verify.ParseMarkdown(page, content)
+	if len(citations) != 4 {
+		t.Fatalf("citations = %#v, want both cited paths on each line", citations)
+	}
+	assertCitation(t, citations[0], "a/a.go", 0, 0, "One")
+	assertCitation(t, citations[1], "b/b.go", 3, 3, "")
+	assertCitation(t, citations[2], "a/a.go", 3, 3, "One")
+	assertCitation(t, citations[3], "b/b.go", 4, 4, "")
+	report := verify.VerifyPages("wiki", index.Loaded{
+		Files:   []index.FileRecord{{Path: "a/a.go", Lines: 4}, {Path: "b/b.go", Lines: 4}},
+		Symbols: []index.SymbolRecord{{File: "a/a.go", Name: "One", StartLine: 3, EndLine: 3}},
+	}, map[string][]byte{page: content, "index.md": []byte("[A](modules/a.md)")})
+	assertFindingCode(t, report.Errors, "symbol_file_mismatch")
+}
+
+func TestVerifyPagesRejectsMalformedRangedSymbolFile(t *testing.T) {
+	const page = "architecture.md"
+	report := verify.VerifyPages("wiki", index.Loaded{
+		Files:   []index.FileRecord{{Path: "a/a.go", Lines: 4}},
+		Symbols: []index.SymbolRecord{{File: "a/a.go", Name: "One", StartLine: 3, EndLine: 3}},
+	}, map[string][]byte{page: []byte("`a/a.go` — `One` func (`:1:3-3`)")})
+	assertFindingCode(t, report.Errors, "symbol_file_mismatch")
+}
+
+func TestGenerateAndVerifySymbolsInLiteralTypeScriptPaths(t *testing.T) {
+	for _, file := range []string{"src/[id]/page.tsx", "src/space dir/page.tsx"} {
+		t.Run(file, func(t *testing.T) {
+			root := t.TempDir()
+			runGit(t, root, "init")
+			writeFile(t, root, file, "export function Page() {\n  return null;\n}\n")
+			cfg := config.Default()
+			cfg.Modules.MinSymbols = 1
+			if _, err := scanner.Run(context.Background(), scanner.Options{Root: root, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := wiki.GenerateNone(context.Background(), wiki.GenerateOptions{Root: root, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			report, err := verify.Run(verify.Options{Root: root, Config: cfg})
+			if err != nil || !report.OK {
+				t.Fatalf("verify report = %+v, err = %v", report.Errors, err)
+			}
+			for _, page := range []string{"quickstart.md", "source-map.md"} {
+				citations := verify.ParseMarkdown(page, []byte(readWikiPage(t, root, page)))
+				if len(citations) != 1 {
+					t.Fatalf("%s citations = %+v, want one verified symbol citation", page, citations)
+				}
+				assertCitation(t, citations[0], file, 1, 3, "Page")
+			}
+		})
+	}
+}
+
+func TestParseMarkdownKeepsMismatchedLiteralRangeAsIndependentCitation(t *testing.T) {
+	const leading = "src/[id]/page.tsx"
+	const trailing = "src/space dir/page.tsx"
+	const page = "architecture.md"
+	content := []byte("`" + leading + "` — `Page` func (`" + trailing + ":2-4`)")
+	citations := verify.ParseMarkdown(page, content)
+	if len(citations) != 2 || citations[0].MismatchedRangeFile != trailing {
+		t.Fatalf("citations = %+v, want both literal paths and a mismatch", citations)
+	}
+	assertCitation(t, citations[0], leading, 0, 0, "Page")
+	assertCitation(t, citations[1], trailing, 2, 4, "")
+}
+
 func TestRunCleanGeneratedWikiPasses(t *testing.T) {
 	root := fixtureRepo(t)
 

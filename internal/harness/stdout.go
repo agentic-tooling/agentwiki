@@ -2,7 +2,6 @@ package harness
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -104,7 +103,7 @@ func ParseStdoutMarkdown(name, stdout string) (string, error) {
 		if name == "" {
 			name = "harness"
 		}
-		return "", errors.New(name + " returned empty output")
+		return "", fmt.Errorf("%s returned empty output: %w", name, ErrEmptyMarkdown)
 	}
 	return markdown, nil
 }

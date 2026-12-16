@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/secrets"
 )
 
@@ -35,13 +36,14 @@ type Report struct {
 }
 
 type Citation struct {
-	Page      string `json:"page"`
-	Line      int    `json:"line"`
-	Raw       string `json:"raw"`
-	File      string `json:"file"`
-	StartLine int    `json:"start_line,omitempty"`
-	EndLine   int    `json:"end_line,omitempty"`
-	Symbol    string `json:"symbol,omitempty"`
+	Page                string `json:"page"`
+	Line                int    `json:"line"`
+	Raw                 string `json:"raw"`
+	File                string `json:"file"`
+	StartLine           int    `json:"start_line,omitempty"`
+	EndLine             int    `json:"end_line,omitempty"`
+	Symbol              string `json:"symbol,omitempty"`
+	MismatchedRangeFile string `json:"mismatched_range_file,omitempty"`
 }
 
 type Finding struct {
@@ -54,13 +56,9 @@ type Finding struct {
 	Message  string `json:"message"`
 }
 
-// symbolCitationRE matches the renderer's symbol-citation line as a single
-// unit: `file` — `Name` <kind/parent/confidence> (`file:start-end`). It
-// captures the leading file (group 1), the symbol name (group 2), and the
-// trailing range's start (group 4) and end (group 5) so the whole line becomes
-// one citation with File + Symbol + StartLine + EndLine, and the trailing
-// `file:start-end` span is not re-parsed as a separate range citation.
-var symbolCitationRE = regexp.MustCompile("`([^`]+)`\\s+—\\s+`([^`]+)`.*\\(`([^`]+):(\\d+)-(\\d+)`\\)")
+// symbolCitationRE captures the leading file, symbol name, and trailing
+// backtick span. Only that trailing span can be merged into the symbol citation.
+var symbolCitationRE = regexp.MustCompile("`([^`]+)`\\s+—\\s+`([^`]+)`.*?\\((`[^`]+:\\d+-\\d+`)\\)")
 
 // markdownLinkRE matches an inline Markdown link target. Only targets ending in
 // .md are checked; links to source files are left to the citation grammar.
@@ -111,7 +109,30 @@ func Run(opts Options) (Report, error) {
 		}
 		contents[page] = content
 	}
-	return VerifyPages(path.Join(cfg.WikiDir, "wiki"), idx, contents), nil
+	report := VerifyPages(path.Join(cfg.WikiDir, "wiki"), idx, contents)
+	report.CheckModuleCitations(modules.Select(idx.Snapshot(), modules.OptionsForConfig(cfg)))
+	return report, nil
+}
+
+// CheckModuleCitations enforces each selected module's page evidence boundary.
+func (report *Report) CheckModuleCitations(selection modules.Selection) {
+	owners := make(map[string]map[string]bool, len(selection.Modules))
+	for _, module := range selection.Modules {
+		files := make(map[string]bool, len(module.Files))
+		for _, file := range module.Files {
+			files[file.Path] = true
+		}
+		owners[module.Page] = files
+	}
+	for _, citation := range report.Citations {
+		if files, selected := owners[citation.Page]; selected && !files[citation.File] {
+			report.Errors = append(report.Errors, Finding{
+				Page: citation.Page, Line: citation.Line, File: citation.File, Severity: "error",
+				Code: "citation_outside_module", Message: "citation references a file outside the module",
+			})
+		}
+	}
+	report.OK = len(report.Errors) == 0
 }
 
 // VerifyPages checks an in-memory wiki against an index snapshot. Callers use
@@ -159,6 +180,29 @@ var wikiOwnedPages = map[string]struct{}{
 	"architecture.md": {},
 }
 
+// ValidatePageLinks checks links in a proposed fragment against the wiki paths
+// that will exist once the calling command commits its candidate pages.
+func ValidatePageLinks(page string, content []byte, known map[string]struct{}) error {
+	var report Report
+	report.checkLinks(page, content, known)
+	if len(report.Errors) > 0 {
+		first := report.Errors[0]
+		return fmt.Errorf("%s links to %s: %s", page, first.File, first.Message)
+	}
+	return nil
+}
+
+// ModuleLinkTargets returns the module paths referenced by a wiki page.
+func ModuleLinkTargets(page string, content []byte) []string {
+	var targets []string
+	for _, match := range markdownLinkRE.FindAllSubmatch(content, -1) {
+		if target := wikiLinkTarget(page, string(match[1])); strings.HasPrefix(target, "modules/") {
+			targets = append(targets, target)
+		}
+	}
+	return targets
+}
+
 // checkLinks reports wiki-internal Markdown links that do not resolve to a
 // generated page. Targets are resolved against the linking page's directory.
 // Only targets the generator could own are checked: a page embeds README prose
@@ -166,14 +210,10 @@ var wikiOwnedPages = map[string]struct{}{
 func (report *Report) checkLinks(page string, content []byte, known map[string]struct{}) {
 	for i, line := range bytes.Split(content, []byte("\n")) {
 		for _, match := range markdownLinkRE.FindAllSubmatch(line, -1) {
-			target, _, _ := strings.Cut(string(match[1]), "#")
-			if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "/") {
+			resolved := wikiLinkTarget(page, string(match[1]))
+			if resolved == "" {
 				continue
 			}
-			if !strings.EqualFold(path.Ext(target), ".md") {
-				continue
-			}
-			resolved := path.Clean(path.Join(path.Dir(page), target))
 			if _, ok := known[resolved]; ok {
 				continue
 			}
@@ -181,11 +221,19 @@ func (report *Report) checkLinks(page string, content []byte, known map[string]s
 				continue
 			}
 			report.Errors = append(report.Errors, Finding{
-				Page: page, Line: i + 1, File: target, Severity: "error", Code: "link_unresolved",
+				Page: page, Line: i + 1, File: resolved, Severity: "error", Code: "link_unresolved",
 				Message: "wiki-internal link does not resolve to a generated page",
 			})
 		}
 	}
+}
+
+func wikiLinkTarget(page, link string) string {
+	target, _, _ := strings.Cut(link, "#")
+	if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "/") || !strings.EqualFold(path.Ext(target), ".md") {
+		return ""
+	}
+	return path.Clean(path.Join(path.Dir(page), target))
 }
 
 // checkModuleIndex proves modules/ and index.md agree. The other direction — a
@@ -229,9 +277,9 @@ func (report *Report) checkModuleIndex(pages []string, contents map[string][]byt
 //
 //   - The symbol-citation line the renderer emits verbatim:
 //     `file` — `Name` kind (`file:start-end`). This is parsed as ONE citation
-//     capturing File + Symbol + StartLine + EndLine, and the entire matched
-//     span (through the trailing range) is marked covered so the range is not
-//     double-counted by the generic pass.
+//     capturing File + Symbol + StartLine + EndLine when the files match. If
+//     they differ, the symbol and trailing range are checked separately. Other
+//     ranged spans on the same line are always checked independently.
 //   - A generic backtick code-span, which is a citation ONLY when it carries a
 //     `:start-end` line range (e.g. `file.go:10-20`). Bare spans with no range
 //     — import targets, entrypoint/manifest paths, commands, hashes, decorative
@@ -245,13 +293,14 @@ func ParseMarkdown(page string, content []byte) []Citation {
 		for _, match := range symbolCitationRE.FindAllSubmatchIndex(line, -1) {
 			fileRaw := string(line[match[2]:match[3]])
 			symbol := string(line[match[4]:match[5]])
-			startRaw := string(line[match[8]:match[9]])
-			endRaw := string(line[match[10]:match[11]])
-			if citation, ok := parseSymbolCitation(page, lineNo, fileRaw, symbol, startRaw, endRaw); ok {
-				citation.Raw = string(line[match[0]:match[1]])
-				citations = append(citations, citation)
-				covered = append(covered, [2]int{match[0], match[1]})
+			rangeRaw := string(line[match[6]+1 : match[7]-1])
+			citation, independentRange := parseSymbolCitation(page, lineNo, fileRaw, symbol, rangeRaw)
+			citation.Raw = string(line[match[0]:match[1]])
+			citations = append(citations, citation)
+			if independentRange.File != "" {
+				citations = append(citations, independentRange)
 			}
+			covered = append(covered, [2]int{match[6], match[7]})
 		}
 		for _, span := range codeSpans(line) {
 			if inCovered(span, covered) {
@@ -270,23 +319,29 @@ func ParseMarkdown(page string, content []byte) []Citation {
 	return citations
 }
 
-func parseSymbolCitation(page string, line int, fileRaw, symbol, startRaw, endRaw string) (Citation, bool) {
-	if symbol == "" {
-		return Citation{}, false
+func parseSymbolCitation(page string, line int, fileRaw, symbol, rangeRaw string) (Citation, Citation) {
+	// This explicit citation form names literal paths, including spaces and
+	// brackets that the generic code-span parser excludes as ambiguous.
+	file, validFile := normalizeCitationFile(fileRaw)
+	if !validFile {
+		file = fileRaw
 	}
-	file, _, _, ok := parseFileRef(fileRaw)
-	if !ok {
-		return Citation{}, false
+	citation := Citation{Page: page, Line: line, File: file, Symbol: symbol}
+	separator := strings.LastIndexByte(rangeRaw, ':')
+	rangePath := rangeRaw[:separator]
+	rangeFile, validRangeFile := normalizeCitationFile(rangePath)
+	start, end, validRange := parseRange(rangeRaw[separator+1:])
+	if validFile && validRangeFile && validRange && file == rangeFile {
+		citation.StartLine = start
+		citation.EndLine = end
+		return citation, Citation{}
 	}
-	start, err := strconv.Atoi(startRaw)
-	if err != nil {
-		return Citation{}, false
+	if !validRangeFile || !validRange {
+		citation.MismatchedRangeFile = rangePath
+		return citation, Citation{}
 	}
-	end, err := strconv.Atoi(endRaw)
-	if err != nil {
-		return Citation{}, false
-	}
-	return Citation{Page: page, Line: line, File: file, Symbol: symbol, StartLine: start, EndLine: end}, true
+	citation.MismatchedRangeFile = rangeFile
+	return citation, Citation{Page: page, Line: line, Raw: "`" + rangeRaw + "`", File: rangeFile, StartLine: start, EndLine: end}
 }
 
 func parseFileCode(page string, line int, raw string) (Citation, bool) {
@@ -311,17 +366,22 @@ func parseFileRef(raw string) (string, int, int, bool) {
 		}
 		file, start, end = base, parsedStart, parsedEnd
 	}
-	if file == "" || strings.HasPrefix(file, "../") || strings.Contains(file, "/../") || strings.HasSuffix(file, "/..") {
-		return "", 0, 0, false
+	file, ok := normalizeCitationFile(file)
+	return file, start, end, ok
+}
+
+func normalizeCitationFile(file string) (string, bool) {
+	if file == "" || path.IsAbs(file) || strings.HasPrefix(file, "../") || strings.Contains(file, "/../") || strings.HasSuffix(file, "/..") {
+		return "", false
 	}
 	if strings.Contains(file, "://") || !hasCitationFileName(file) {
-		return "", 0, 0, false
+		return "", false
 	}
 	cleaned := path.Clean(strings.TrimPrefix(file, "./"))
 	if cleaned == "." || strings.HasPrefix(cleaned, "../") {
-		return "", 0, 0, false
+		return "", false
 	}
-	return cleaned, start, end, true
+	return cleaned, true
 }
 
 func hasCitationFileName(file string) bool {
@@ -391,6 +451,9 @@ func inCovered(span [2]int, covered [][2]int) bool {
 // path matches secrets.IsSecretLike even absent from the index — is reported as
 // secret_file and no further (line/symbol) information is derived from it.
 func (report *Report) checkCitation(citation Citation, files map[string]index.FileRecord, symbols map[string][]index.SymbolRecord) {
+	if citation.MismatchedRangeFile != "" {
+		report.addError(citation, "symbol_file_mismatch", "the symbol and its line range must name the same valid file")
+	}
 	record, inIndex := files[citation.File]
 	if secrets.IsSecretLike(citation.File) || (inIndex && (record.Kind == index.FileKindSecretLike || record.SecretLike)) {
 		report.addError(citation, "secret_file", "citation points to a secret_like file")

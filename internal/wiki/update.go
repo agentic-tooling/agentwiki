@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -43,6 +42,7 @@ type UpdateResult struct {
 	EvaluatedPages []string               `json:"evaluated_pages"`
 	ChangedPages   []string               `json:"changed_pages"`
 	RemovedPages   []string               `json:"removed_pages,omitempty"`
+	ProseDiscarded []ProseDiscard         `json:"prose_discarded,omitempty"`
 	Verification   verify.Report          `json:"verification"`
 	State          update.SuccessfulState `json:"state"`
 }
@@ -106,6 +106,11 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	// rather than regenerated, so it is not a generation candidate.
 	selectedPages := selection.Pages()
 	pages := make([]string, 0, len(opts.Plan.Pages))
+	regenerate := make(map[string]bool, len(opts.Plan.Pages))
+	previousProse := make(map[string]*update.ModuleProse, len(baseDependencies.Pages))
+	for _, dependency := range baseDependencies.Pages {
+		previousProse[dependency.Page] = dependency.Prose
+	}
 	var retired []string
 	for _, pagePlan := range opts.Plan.Pages {
 		if isModulePage(pagePlan.Page) && !slices.Contains(selectedPages, pagePlan.Page) {
@@ -113,6 +118,7 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 			continue
 		}
 		pages = append(pages, pagePlan.Page)
+		regenerate[pagePlan.Page] = pagePlan.RegenerateProse
 	}
 	for _, page := range removedPages {
 		if !slices.Contains(retired, page) {
@@ -124,7 +130,8 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		Root: opts.Root, BaseDir: baseDir, IndexDir: filepath.Join(baseDir, "index"), WikiDir: cfg.WikiDir,
 		Config: cfg, Index: proposed, Selection: selection,
 		RenderOpts: renderOpts,
-		Pages:      pages, Harness: opts.Harness, Model: opts.Model, Timeout: opts.Timeout,
+		Pages:      pages, KnownPages: candidatePageSet(virtualPages, pages), PreviousProse: previousProse, RegenerateProse: regenerate,
+		Harness: opts.Harness, Model: opts.Model, Timeout: opts.Timeout,
 	})
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
@@ -132,6 +139,7 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 
 	changedPages := make([]string, 0, len(candidates))
 	dependencies := make([]update.PageDependency, 0, len(candidates))
+	var discarded []ProseDiscard
 	for _, candidate := range candidates {
 		content := []byte(candidate.Markdown)
 		if current, ok := virtualPages[candidate.Name]; !ok || string(current) != candidate.Markdown {
@@ -139,16 +147,17 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		}
 		virtualPages[candidate.Name] = content
 		dependencies = append(dependencies, candidate.Dependency)
+		if candidate.Discard != nil {
+			discarded = append(discarded, *candidate.Discard)
+		}
 	}
 	merged, err := update.MergeDependencyState(baseDependencies, dependencies)
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
 	merged = update.RemovePages(merged, retired)
-	report := verify.VerifyPages(path.Join(cfg.WikiDir, "wiki"), proposed, virtualPages)
-	if len(report.Errors) > 0 {
-		first := report.Errors[0]
-		err := fmt.Errorf("strict verification failed with %d errors; %s:%d: %s", len(report.Errors), first.Page, first.Line, first.Message)
+	report, err := verifyCandidateWiki(cfg, proposed, selection, virtualPages)
+	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
 
@@ -180,6 +189,9 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		SchemaVersion: update.SchemaVersion, SourceHead: sourceHead, IndexHash: stageState.IndexHash,
 		PageDependencyHash: dependencyHash, PageOutputs: pageOutputs, UpdatedAt: now.Format(time.RFC3339),
 	}
+	if err := ctx.Err(); err != nil {
+		return UpdateResult{}, withAuditError(baseDir, audit, err)
+	}
 	rollback, err := commitStagedUpdate(baseDir, stageDir, candidates, changedPages, removedPages, merged)
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
@@ -203,7 +215,7 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	sort.Strings(changedPages)
 	sort.Strings(pages)
 	sort.Strings(removedPages)
-	return UpdateResult{Command: "update", EvaluatedPages: pages, ChangedPages: changedPages, RemovedPages: removedPages, Verification: report, State: successful}, nil
+	return UpdateResult{Command: "update", EvaluatedPages: pages, ChangedPages: changedPages, RemovedPages: removedPages, ProseDiscarded: discarded, Verification: report, State: successful}, nil
 }
 
 func loadWikiPages(wikiDir string) (map[string][]byte, error) {

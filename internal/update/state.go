@@ -34,6 +34,15 @@ type SymbolDependency struct {
 	Name string `json:"name"`
 }
 
+type ModuleProse struct {
+	InputHash      string `json:"input_hash"`
+	Harness        string `json:"harness"`
+	Model          string `json:"model,omitempty"`
+	EffectiveModel string `json:"effective_model,omitempty"`
+	Markdown       string `json:"markdown,omitempty"`
+	Discarded      string `json:"discarded,omitempty"`
+}
+
 type PageDependency struct {
 	Page           string               `json:"page"`
 	Kind           string               `json:"kind"`
@@ -48,6 +57,7 @@ type PageDependency struct {
 	Symbols        []SymbolDependency   `json:"symbols,omitempty"`
 	Citations      []CitationDependency `json:"citations,omitempty"`
 	ModuleOptions  *modules.Options     `json:"module_options,omitempty"`
+	Prose          *ModuleProse         `json:"prose,omitempty"`
 	InputHash      string               `json:"input_hash"`
 	OutputHash     string               `json:"output_hash"`
 }
@@ -211,6 +221,10 @@ func canonicalizeDependencies(state *DependencyState) error {
 		seen[page.Page] = struct{}{}
 		if page.Kind == "" || page.Generator == "" || page.IndexHash == "" || page.InputHash == "" || page.OutputHash == "" {
 			return fmt.Errorf("page dependency %s is missing required metadata", page.Page)
+		}
+		if page.Prose != nil && (page.Kind != KindModule || page.Prose.InputHash == "" || page.Prose.Harness == "" ||
+			(page.Prose.Markdown == "") == (page.Prose.Discarded == "")) {
+			return fmt.Errorf("page dependency %s has invalid module prose metadata", page.Page)
 		}
 		page.IndexInputs = sortedUnique(page.IndexInputs)
 		page.Files = sortedUnique(page.Files)

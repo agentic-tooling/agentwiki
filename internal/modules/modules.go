@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 )
 
@@ -18,6 +19,14 @@ type Options struct {
 	MaxDepth          int  `json:"max_depth"`
 	MaxPages          int  `json:"max_pages"`
 	IncludeUnexported bool `json:"include_unexported"`
+}
+
+func OptionsForConfig(cfg config.Config) Options {
+	resolved := cfg.ResolvedModules()
+	return Options{
+		MinSymbols: resolved.MinSymbols, MaxDepth: resolved.MaxDepth, MaxPages: resolved.MaxPages,
+		IncludeUnexported: resolved.IncludeUnexported,
+	}
 }
 
 // Module is one qualifying directory plus anything folded into it by the page

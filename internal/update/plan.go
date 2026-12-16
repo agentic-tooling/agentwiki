@@ -31,8 +31,9 @@ type Reason struct {
 }
 
 type PagePlan struct {
-	Page    string   `json:"page"`
-	Reasons []Reason `json:"reasons"`
+	Page            string   `json:"page"`
+	Reasons         []Reason `json:"reasons"`
+	RegenerateProse bool     `json:"regenerate_prose,omitempty"`
 }
 
 type Plan struct {
@@ -49,16 +50,17 @@ type Plan struct {
 }
 
 type PlanOptions struct {
-	Previous           index.Loaded
-	Current            index.Snapshot
-	Dependencies       []PageDependency
-	FallbackPages      []string
-	FallbackReason     string
-	CurrentGenerators  map[string]string
-	CurrentHarness     string
-	CurrentModel       string
-	CurrentPageOutputs map[string]string
-	ModuleOptions      modules.Options
+	Previous                index.Loaded
+	Current                 index.Snapshot
+	Dependencies            []PageDependency
+	FallbackPages           []string
+	FallbackReason          string
+	CurrentGenerators       map[string]string
+	CurrentHarness          string
+	CurrentModel            string
+	CurrentPageOutputs      map[string]string
+	ArchitectureModuleLinks []string
+	ModuleOptions           modules.Options
 }
 
 func BuildPlan(opts PlanOptions) (Plan, error) {
@@ -98,6 +100,8 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 
 	graph := buildModuleGraph(opts)
 	required := append([]string{IndexPage}, graph.current.Pages()...)
+	missingLinks := missingModuleLinks(graph.current, opts.Dependencies, opts.ArchitectureModuleLinks)
+	proseNeeded := plannedModuleProse(graph.current, opts.Dependencies, missingLinks, opts.CurrentHarness, opts.CurrentModel)
 	if opts.FallbackReason != "" {
 		pages := append([]string(nil), opts.FallbackPages...)
 		for _, page := range append(required, "quickstart.md", "source-map.md") {
@@ -119,7 +123,7 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 		known := make(map[string]struct{}, len(opts.Dependencies))
 		for _, dependency := range opts.Dependencies {
 			known[dependency.Page] = struct{}{}
-			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentModel, opts.CurrentPageOutputs, before, index.Head(opts.Previous.Git), graph)
+			reasons := pageReasons(dependency, changes, opts.CurrentGenerators, opts.CurrentHarness, opts.CurrentModel, opts.CurrentPageOutputs, before, index.Head(opts.Previous.Git), graph, proseNeeded[dependency.Page], missingLinks[dependency.Page])
 			if len(reasons) > 0 {
 				plan.Pages = append(plan.Pages, PagePlan{Page: dependency.Page, Reasons: reasons})
 			}
@@ -137,6 +141,9 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 			plan.Pages = append(plan.Pages, PagePlan{Page: page, Reasons: []Reason{{Code: "module_membership_changed", Input: page}}})
 		}
 		sort.Slice(plan.Pages, func(i, j int) bool { return plan.Pages[i].Page < plan.Pages[j].Page })
+	}
+	for i := range plan.Pages {
+		plan.Pages[i].RegenerateProse = proseNeeded[plan.Pages[i].Page]
 	}
 	plan.AlreadyCurrent = len(plan.Pages) == 0
 	return plan, nil
@@ -342,7 +349,7 @@ func moduleReasons(dependency PageDependency, changes []Change, graph moduleGrap
 	}
 }
 
-func pageReasons(dependency PageDependency, changes []Change, generators map[string]string, currentHarness, currentModel string, outputs map[string]string, currentIndexHash, currentSourceHead string, graph moduleGraph) []Reason {
+func pageReasons(dependency PageDependency, changes []Change, generators map[string]string, currentHarness, currentModel string, outputs map[string]string, currentIndexHash, currentSourceHead string, graph moduleGraph, proseNeeded bool, missingLinks []string) []Reason {
 	reasons := make(map[string]Reason)
 	add := func(code, input string) {
 		reason := Reason{Code: code, Input: input}
@@ -358,11 +365,18 @@ func pageReasons(dependency PageDependency, changes []Change, generators map[str
 	}
 	if dependency.Kind == KindModule {
 		moduleReasons(dependency, changes, graph, add)
+		if proseNeeded {
+			add("module_prose_changed", dependency.Page)
+		}
 	}
 	files := stringSet(dependency.Files)
 	citations := make(map[string]struct{}, len(dependency.Citations))
 	for _, citation := range dependency.Citations {
 		citations[citation.File] = struct{}{}
+	}
+	architecture := dependency.Page == "architecture.md" && dependency.Kind == "harness"
+	for _, target := range missingLinks {
+		add("page_link_target_removed", target)
 	}
 	symbols := make(map[string]struct{}, len(dependency.Symbols))
 	for _, symbol := range dependency.Symbols {
@@ -374,6 +388,9 @@ func pageReasons(dependency PageDependency, changes []Change, generators map[str
 		// already covers content edits through the module's own file hashes.
 		if dependency.Kind == KindModule {
 			break
+		}
+		if architecture && len(citations) > 0 && !architectureEvidenceChanged(change, citations) {
+			continue
 		}
 		if _, ok := inputs[change.Section]; ok {
 			add("index_input_hash_changed", change.Section)
@@ -433,6 +450,27 @@ func pageReasons(dependency PageDependency, changes []Change, generators map[str
 		return result[i].Input < result[j].Input
 	})
 	return result
+}
+
+// Existing architecture prose only relies on source evidence it cites. New
+// unrelated source should not turn a local module update into a repo-wide call.
+func architectureEvidenceChanged(change Change, cited map[string]struct{}) bool {
+	switch change.Section {
+	case "files", "imports", "routes":
+		_, ok := cited[change.Input]
+		return ok
+	case "symbols":
+		for file := range cited {
+			if strings.HasPrefix(change.Input, file+":") {
+				return true
+			}
+		}
+		return false
+	case "languages":
+		return false
+	default:
+		return true
+	}
 }
 
 func jsonEqual(left, right any) bool {
