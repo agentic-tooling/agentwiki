@@ -36,28 +36,31 @@ type RunRequest struct {
 	WorkDir         string
 	IndexDir        string
 	Page            string
+	Section         string
 	Prompt          string
 	AuditPrompt     string
 	Model           string
 	Timeout         time.Duration
 	Purpose         string
 	Attempt         int
+	Validation      string
 	PromptTruncated bool
 	ProseDiscarded  bool
 }
 
 type RunResult struct {
-	Harness        string   `json:"harness"`
-	Page           string   `json:"page"`
-	Markdown       string   `json:"markdown"`
-	ExitCode       int      `json:"exit_code"`
-	Stdout         string   `json:"stdout"`
-	Stderr         string   `json:"stderr"`
-	Raw            string   `json:"raw"`
-	Command        string   `json:"command,omitempty"`
-	Args           []string `json:"args,omitempty"`
-	Env            []string `json:"env,omitempty"`
-	EffectiveModel string   `json:"effective_model,omitempty"`
+	Harness        string        `json:"harness"`
+	Page           string        `json:"page"`
+	Markdown       string        `json:"markdown"`
+	ExitCode       int           `json:"exit_code"`
+	Stdout         string        `json:"stdout"`
+	Stderr         string        `json:"stderr"`
+	Raw            string        `json:"raw"`
+	Command        string        `json:"command,omitempty"`
+	Args           []string      `json:"args,omitempty"`
+	Env            []string      `json:"env,omitempty"`
+	EffectiveModel string        `json:"effective_model,omitempty"`
+	Duration       time.Duration `json:"-"`
 }
 
 type CommandResult struct {
@@ -129,8 +132,12 @@ func exitCode(err error) int {
 type RunRecord struct {
 	Harness         string    `json:"harness"`
 	Page            string    `json:"page"`
+	Section         string    `json:"section,omitempty"`
 	Purpose         string    `json:"purpose,omitempty"`
 	Attempt         int       `json:"attempt,omitempty"`
+	Validation      string    `json:"validation,omitempty"`
+	PromptBytes     int       `json:"prompt_bytes"`
+	DurationMillis  int64     `json:"duration_ms"`
 	PromptTruncated bool      `json:"prompt_truncated,omitempty"`
 	ProseDiscarded  bool      `json:"prose_discarded,omitempty"`
 	IndexDir        string    `json:"index_dir"`
@@ -174,8 +181,12 @@ func WriteRun(baseDir string, req RunRequest, result RunResult, runErr error, st
 	record := RunRecord{
 		Harness:         result.Harness,
 		Page:            req.Page,
+		Section:         req.Section,
 		Purpose:         req.Purpose,
 		Attempt:         req.Attempt,
+		Validation:      req.Validation,
+		PromptBytes:     len(req.Prompt),
+		DurationMillis:  result.Duration.Milliseconds(),
 		PromptTruncated: req.PromptTruncated,
 		ProseDiscarded:  req.ProseDiscarded,
 		IndexDir:        filepath.ToSlash(req.IndexDir),

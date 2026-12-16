@@ -193,6 +193,47 @@ want future generations and updates to use a different default. An update that
 affects `architecture.md` fails closed when the configured harness is `none` or
 unavailable.
 
+### Generate architecture by section
+
+The default `architecture_strategy: single` sends one prompt for the entire
+page. To opt into smaller prompts, set `architecture_strategy: sectioned` in
+`.agentwiki/config.yaml`. Changing the strategy schedules an existing
+architecture page for regeneration on the next update.
+In sectioned mode, updates also regenerate architecture when the selected
+prompt evidence changes, including evidence that earlier drafts did not cite.
+
+AgentWiki requests Summary, Key Components, Data Flow, and Gaps in order.
+Each prompt selects up to 24 indexed files and gives preference to entry
+points and manifests, symbol-bearing files, routes and imports, or configs
+and tests, respectively. Citations must refer to a file and line range shown
+in that section's prompt. AgentWiki assembles the Markdown and builds the
+Evidence section from the accepted citations.
+
+The four requests run sequentially, with at most one repair per section.
+Each attempt uses the configured `harness_timeout` or `--timeout` and a
+24,000-byte prompt cap, including repair feedback. A section with no eligible
+indexed evidence costs no request. A failed section stops generation before
+the wiki, index, or dependency state is written. The audit records section,
+attempt, prompt bytes, duration, and validation status for each request.
+
+#### Offline comparison
+
+On AgentWiki v0.4.0 (`61c1868`, 130 indexed files), the same AgentWiki build ran
+each strategy five times with `generate --pages architecture.md --no-scan`.
+The Codex harness used a local stub that returned the same four grounded
+statements and source ranges, split into separate responses in sectioned mode.
+
+| Strategy | Calls | Prompt bytes per call | Total prompt bytes | Median local wall time |
+| --- | ---: | --- | ---: | ---: |
+| Single | 1 | 123,257 | 123,257 | 113.15 ms |
+| Sectioned | 4 | 3,309 / 8,438 / 7,197 / 2,595 | 21,539 | 201.32 ms |
+
+Both strategies produced the same Markdown apart from a trailing newline and
+verified the same four distinct ranges with zero errors or warnings. Neither
+needed a repair or discarded prose. The run measured evidence selection and
+local process overhead. Live model quality, provider cost, and provider latency
+were outside the measurement.
+
 ## Control the harness model
 
 AgentWiki can pass an explicit model string to `claude`, `codex`, or
@@ -505,6 +546,7 @@ wiki_dir: ".agentwiki"
 harness: "none"
 harness_timeout: "5m0s"
 harness_concurrency: 1
+architecture_strategy: "single"
 no_agent_files: false
 max_file_bytes: 500000
 include:

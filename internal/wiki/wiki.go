@@ -26,7 +26,7 @@ type GenerateOptions struct {
 	DryRun       bool
 	PagesPattern string
 	Render       RenderOptions
-	// Snapshot is a freshly collected index to publish with rendered artifacts.
+	// Snapshot is a freshly collected index to publish with wiki artifacts.
 	Snapshot *index.Snapshot
 	// Version is the agentwiki version stamped into the index.md footer.
 	Version string
@@ -124,7 +124,8 @@ func generateWiki(ctx context.Context, opts GenerateOptions, selected harness.Ha
 		return GenerateResult{}, err
 	}
 	// Preserve the initial deterministic wiki on a failed architecture run.
-	if len(present) == 0 && selected != nil && opts.PagesPattern == "" && (opts.Render.NoRender || !settings.RendersImages()) {
+	if len(present) == 0 && selected != nil && opts.PagesPattern == "" &&
+		cfg.ArchitectureStrategy != config.ArchitectureSectioned && (opts.Render.NoRender || !settings.RendersImages()) {
 		if _, err := GenerateNone(ctx, opts); err != nil {
 			return GenerateResult{}, err
 		}

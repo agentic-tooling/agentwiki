@@ -305,16 +305,19 @@ func buildArchitectureCandidate(ctx context.Context, opts candidateOptions) (Pag
 	if opts.Harness == nil {
 		return PageCandidate{}, nil, errors.New("architecture.md requires a configured claude, codex, or opencode harness")
 	}
-	prompt := ArchitecturePrompt(opts.Index)
 	request := harness.RunRequest{
 		RepoRoot: opts.Root,
 		WorkDir:  opts.BaseDir,
 		IndexDir: opts.IndexDir,
 		Page:     ArchitecturePage,
-		Prompt:   prompt,
 		Model:    opts.Model,
 		Timeout:  harness.DefaultTimeout(opts.Timeout),
 	}
+	if opts.Config.ArchitectureStrategy == config.ArchitectureSectioned {
+		return buildSectionedArchitecture(ctx, opts, request)
+	}
+	prompt := ArchitecturePrompt(opts.Index)
+	request.Prompt = prompt
 	result, audit, err := runValidatedHarness(ctx, opts.Harness, request, opts.Index, opts.KnownPages)
 	if err != nil {
 		return PageCandidate{}, audit, err
@@ -335,6 +338,9 @@ func writeHarnessAudit(baseDir string, audit *harnessAudit, runErr error) ([]str
 		attemptErr := attempt.err
 		if runErr != nil && attemptErr == nil {
 			attemptErr = runErr
+			if attempt.request.Section != "" {
+				attemptErr = errors.New("generation failed after section validation")
+			}
 		}
 		runDir, err := harness.WriteRun(baseDir, attempt.request, attempt.result, attemptErr, attempt.started)
 		if err != nil {

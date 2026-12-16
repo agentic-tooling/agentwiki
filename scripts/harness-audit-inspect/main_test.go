@@ -19,7 +19,7 @@ func TestInspectCustomWikiLocationParsesCompactJSONAndRedactsSensitiveFields(t *
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	record := `{"harness":"opencode","page":"architecture.md","purpose":"repair","attempt":2,"exit_code":0,"stdout":"SECRET_STDOUT","stderr":"SECRET_STDERR","raw":"SECRET_RAW","markdown":"SECRET_MARKDOWN","error":"architecture.md cites \"lib/db.ts\" outside indexed line bounds 1-14","started_at":"2026-07-14T12:00:00Z"}`
+	record := `{"harness":"opencode","page":"architecture.md","section":"Data Flow","purpose":"repair","attempt":2,"exit_code":0,"validation":"failed","prompt_bytes":2013,"duration_ms":412,"stdout":"SECRET_STDOUT","stderr":"SECRET_STDERR","raw":"SECRET_RAW","markdown":"SECRET_MARKDOWN","error":"architecture.md cites \"lib/db.ts\" outside indexed line bounds 1-14","started_at":"2026-07-14T12:00:00Z"}`
 	if err := os.WriteFile(filepath.Join(runDir, "result.json"), []byte(record), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -37,6 +37,9 @@ func TestInspectCustomWikiLocationParsesCompactJSONAndRedactsSensitiveFields(t *
 		`page="architecture.md"`,
 		`purpose="repair"`,
 		"attempt=2",
+		`section="Data Flow"`,
+		"prompt_bytes=2013",
+		"duration_ms=412",
 		"validation=failed",
 		"failure=strict-validation",
 		"error=[redacted]",

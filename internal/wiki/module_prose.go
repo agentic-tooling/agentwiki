@@ -126,22 +126,26 @@ func validateModuleFragment(markdown string, module modules.Module, idx index.Lo
 	}
 	previous := ""
 	for _, line := range strings.Split(markdown, "\n") {
-		line = strings.TrimSpace(line)
-		for {
-			if stripped, ok := strings.CutPrefix(line, ">"); ok {
-				line = strings.TrimSpace(stripped)
-			} else if marker := listMarker.FindString(line); marker != "" {
-				line = line[len(marker):]
-			} else {
-				break
-			}
-		}
+		line = stripMarkdownContainerMarkers(line)
 		if moduleHeading.MatchString(line) || htmlHeading.MatchString(line) || (previous != "" && setextHeading.MatchString(line)) {
 			return errors.New("module overview contains a level 1 or 2 heading")
 		}
 		previous = line
 	}
 	return verify.ValidatePageLinks(module.Page, []byte(markdown), knownPages)
+}
+
+func stripMarkdownContainerMarkers(line string) string {
+	line = strings.TrimSpace(line)
+	for {
+		if stripped, ok := strings.CutPrefix(line, ">"); ok {
+			line = strings.TrimSpace(stripped)
+		} else if marker := listMarker.FindString(line); marker != "" {
+			line = line[len(marker):]
+		} else {
+			return line
+		}
+	}
 }
 
 func generateModuleProse(ctx context.Context, opts candidateOptions, module modules.Module, inputHash string) (*update.ModuleProse, *harnessAudit, error) {

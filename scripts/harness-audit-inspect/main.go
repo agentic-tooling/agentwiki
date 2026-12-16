@@ -21,13 +21,17 @@ const (
 )
 
 type runRecord struct {
-	Harness  string `json:"harness"`
-	Page     string `json:"page"`
-	Purpose  string `json:"purpose"`
-	Attempt  int    `json:"attempt"`
-	ExitCode int    `json:"exit_code"`
-	Error    string `json:"error"`
-	Started  string `json:"started_at"`
+	Harness        string `json:"harness"`
+	Page           string `json:"page"`
+	Section        string `json:"section"`
+	Purpose        string `json:"purpose"`
+	Attempt        int    `json:"attempt"`
+	Validation     string `json:"validation"`
+	PromptBytes    int    `json:"prompt_bytes"`
+	DurationMillis int64  `json:"duration_ms"`
+	ExitCode       int    `json:"exit_code"`
+	Error          string `json:"error"`
+	Started        string `json:"started_at"`
 }
 
 func main() {
@@ -263,8 +267,17 @@ func formatRecord(record runRecord) string {
 	} else if record.Error != "" {
 		validation = "failed"
 	}
+	switch record.Validation {
+	case "passed", "failed":
+		validation = record.Validation
+	case "not_run":
+		validation = "not-run"
+	}
 	line := fmt.Sprintf("started=%s harness=%s page=%s purpose=%s attempt=%d exit=%d validation=%s",
 		safeField(record.Started), safeField(record.Harness), safeField(record.Page), safeField(record.Purpose), record.Attempt, record.ExitCode, validation)
+	if record.Section != "" {
+		line += fmt.Sprintf(" section=%s prompt_bytes=%d duration_ms=%d", safeField(record.Section), record.PromptBytes, record.DurationMillis)
+	}
 	if validation == "failed" {
 		line += " failure=strict-validation error=[redacted]"
 	}
