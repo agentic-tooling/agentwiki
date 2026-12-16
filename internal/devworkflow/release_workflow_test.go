@@ -70,6 +70,16 @@ func TestNativeArtifactsWorkflowContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(content)
+	uploads := strings.Split(text, "uses: actions/upload-artifact@")[1:]
+	if len(uploads) != 2 {
+		t.Fatalf("expected archive and checksum uploads, got %d", len(uploads))
+	}
+	for _, upload := range uploads {
+		step, _, _ := strings.Cut(upload, "\n      - ")
+		if !strings.Contains(step, "\n          retention-days: ${{ github.event_name == 'pull_request' && 2 || 7 }}\n") {
+			t.Fatal("each native upload must expire after two days for PRs and seven days otherwise")
+		}
+	}
 	for _, want := range []string{
 		"name: Native Artifacts",
 		"pull_request:",
