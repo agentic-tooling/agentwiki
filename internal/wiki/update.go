@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,37 +80,56 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	if err != nil {
 		return UpdateResult{}, fmt.Errorf("load staged index: %w", err)
 	}
-	selection := modules.Select(proposed.Snapshot(), ModuleOptions(cfg))
+	moduleOpts := ModuleOptions(cfg)
+	selection := modules.Select(proposed.Snapshot(), moduleOpts)
+	renderOpts := pageOptions(cfg, opts.Version, architectureExists(baseDir))
+	virtualPages, err := loadWikiPages(filepath.Join(baseDir, "wiki"))
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	baseDependencies := update.DependencyState{SchemaVersion: update.SchemaVersion}
+	var managed map[string]string
+	if opts.DependencyValid {
+		baseDependencies = opts.Dependencies
+		managed = managedModulePageHashes(baseDependencies)
+	} else {
+		managed, err = recoverModulePageHashes(baseDir, opts.Plan.IndexHashBefore, virtualPages, moduleOpts, renderOpts)
+		if err != nil {
+			return UpdateResult{}, err
+		}
+	}
+	removedPages, err := modulePageRemovals(virtualPages, selection, managed)
+	if err != nil {
+		return UpdateResult{}, err
+	}
 	// A planned module page whose directory stopped qualifying is deleted below
 	// rather than regenerated, so it is not a generation candidate.
-	planned := make([]string, 0, len(opts.Plan.Pages))
+	selectedPages := selection.Pages()
+	pages := make([]string, 0, len(opts.Plan.Pages))
+	var retired []string
 	for _, pagePlan := range opts.Plan.Pages {
-		planned = append(planned, pagePlan.Page)
+		if isModulePage(pagePlan.Page) && !slices.Contains(selectedPages, pagePlan.Page) {
+			retired = append(retired, pagePlan.Page)
+			continue
+		}
+		pages = append(pages, pagePlan.Page)
 	}
-	pages := removeStrings(planned, orphanModulePages(planned, selection))
+	for _, page := range removedPages {
+		if !slices.Contains(retired, page) {
+			return UpdateResult{}, fmt.Errorf("retired module page %s is missing from the update plan", page)
+		}
+		delete(virtualPages, page)
+	}
 	candidates, audit, err := buildCandidates(ctx, candidateOptions{
 		Root: opts.Root, BaseDir: baseDir, IndexDir: filepath.Join(baseDir, "index"), WikiDir: cfg.WikiDir,
 		Config: cfg, Index: proposed, Selection: selection,
-		RenderOpts: pageOptions(cfg, opts.Version, architectureExists(baseDir)),
+		RenderOpts: renderOpts,
 		Pages:      pages, Harness: opts.Harness, Model: opts.Model, Timeout: opts.Timeout,
 	})
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
 
-	virtualPages, err := loadWikiPages(filepath.Join(baseDir, "wiki"))
-	if err != nil {
-		return UpdateResult{}, withAuditError(baseDir, audit, err)
-	}
-	present := make([]string, 0, len(virtualPages))
-	for page := range virtualPages {
-		present = append(present, page)
-	}
-	sort.Strings(present)
-	removedPages := orphanModulePages(present, selection)
-	for _, page := range removedPages {
-		delete(virtualPages, page)
-	}
 	changedPages := make([]string, 0, len(candidates))
 	dependencies := make([]update.PageDependency, 0, len(candidates))
 	for _, candidate := range candidates {
@@ -120,15 +140,11 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		virtualPages[candidate.Name] = content
 		dependencies = append(dependencies, candidate.Dependency)
 	}
-	baseDependencies := update.DependencyState{SchemaVersion: update.SchemaVersion}
-	if opts.DependencyValid {
-		baseDependencies = opts.Dependencies
-	}
 	merged, err := update.MergeDependencyState(baseDependencies, dependencies)
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
-	merged = update.RemovePages(merged, removedPages)
+	merged = update.RemovePages(merged, retired)
 	report := verify.VerifyPages(path.Join(cfg.WikiDir, "wiki"), proposed, virtualPages)
 	if len(report.Errors) > 0 {
 		first := report.Errors[0]
@@ -136,12 +152,10 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
 
-	dependencyHash, err := update.DependencyHash(merged)
-	if err != nil {
-		return UpdateResult{}, withAuditError(baseDir, audit, err)
-	}
 	pageOutputs := make(map[string]string, len(merged.Pages))
-	for _, dependency := range merged.Pages {
+	sourceHead := index.Head(proposed.Git)
+	for i := range merged.Pages {
+		dependency := &merged.Pages[i]
 		content, ok := virtualPages[dependency.Page]
 		if !ok {
 			err := fmt.Errorf("managed page %s is missing from staged wiki", dependency.Page)
@@ -153,9 +167,17 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 			return UpdateResult{}, withAuditError(baseDir, audit, err)
 		}
 		pageOutputs[dependency.Page] = outputHash
+		// The plan proved retained pages were unaffected. Advance their
+		// dependency baseline alongside regenerated pages.
+		dependency.IndexHash = stageState.IndexHash
+		dependency.SourceHead = sourceHead
+	}
+	dependencyHash, err := update.DependencyHash(merged)
+	if err != nil {
+		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
 	successful := update.SuccessfulState{
-		SchemaVersion: update.SchemaVersion, SourceHead: index.Head(proposed.Git), IndexHash: stageState.IndexHash,
+		SchemaVersion: update.SchemaVersion, SourceHead: sourceHead, IndexHash: stageState.IndexHash,
 		PageDependencyHash: dependencyHash, PageOutputs: pageOutputs, UpdatedAt: now.Format(time.RFC3339),
 	}
 	rollback, err := commitStagedUpdate(baseDir, stageDir, candidates, changedPages, removedPages, merged)

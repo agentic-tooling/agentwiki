@@ -14,10 +14,10 @@ import (
 
 // Options mirrors the modules.* config block.
 type Options struct {
-	MinSymbols        int
-	MaxDepth          int
-	MaxPages          int
-	IncludeUnexported bool
+	MinSymbols        int  `json:"min_symbols"`
+	MaxDepth          int  `json:"max_depth"`
+	MaxPages          int  `json:"max_pages"`
+	IncludeUnexported bool `json:"include_unexported"`
 }
 
 // Module is one qualifying directory plus anything folded into it by the page
@@ -178,15 +178,14 @@ func moduleOf(slot map[string]int, owner map[string]string, file string) (int, b
 // assignSlugs gives each module its slug, disambiguating the rare case where
 // two directories collapse to the same slug so two pages never share a path.
 func assignSlugs(modules []Module) {
-	used := map[string]int{}
+	used := make(map[string]bool, len(modules))
 	for i := range modules {
-		slug := Slug(modules[i].Dir)
-		if count := used[slug]; count > 0 {
-			used[slug] = count + 1
-			slug = slug + "-" + strconv.Itoa(count+1)
-		} else {
-			used[slug] = 1
+		base := Slug(modules[i].Dir)
+		slug := base
+		for suffix := 2; used[slug]; suffix++ {
+			slug = base + "-" + strconv.Itoa(suffix)
 		}
+		used[slug] = true
 		modules[i].Slug = slug
 		modules[i].Page = "modules/" + slug + ".md"
 	}
@@ -334,6 +333,22 @@ func (module Module) FilePaths() []string {
 	}
 	sort.Strings(paths)
 	return paths
+}
+
+// HasMixedExportedSymbols reports whether visibility config affects the symbol table.
+func (module Module) HasMixedExportedSymbols() bool {
+	var exported, unexported bool
+	for _, symbol := range module.Symbols {
+		if symbol.Exported {
+			exported = true
+		} else {
+			unexported = true
+		}
+		if exported && unexported {
+			return true
+		}
+	}
+	return false
 }
 
 func recordDir(file string) string {

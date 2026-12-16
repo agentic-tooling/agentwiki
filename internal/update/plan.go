@@ -96,12 +96,26 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 		plan.ChangedFiles = []string{}
 	}
 
+	graph := buildModuleGraph(opts)
+	required := append([]string{IndexPage}, graph.current.Pages()...)
 	if opts.FallbackReason != "" {
-		for _, page := range sortedUnique(opts.FallbackPages) {
+		pages := append([]string(nil), opts.FallbackPages...)
+		for _, page := range append(required, "quickstart.md", "source-map.md") {
+			if _, ok := opts.CurrentGenerators[page]; ok {
+				pages = append(pages, page)
+			}
+		}
+		for _, dependency := range opts.Dependencies {
+			// Incomplete-update recovery must also reconsider missing or retired
+			// managed pages. Those pages may no longer be on disk.
+			if _, registered := opts.CurrentGenerators[dependency.Page]; registered || dependency.Kind == KindModule {
+				pages = append(pages, dependency.Page)
+			}
+		}
+		for _, page := range sortedUnique(pages) {
 			plan.Pages = append(plan.Pages, PagePlan{Page: page, Reasons: []Reason{{Code: opts.FallbackReason, Input: page}}})
 		}
 	} else {
-		graph := buildModuleGraph(opts)
 		known := make(map[string]struct{}, len(opts.Dependencies))
 		for _, dependency := range opts.Dependencies {
 			known[dependency.Page] = struct{}{}
@@ -113,7 +127,7 @@ func BuildPlan(opts PlanOptions) (Plan, error) {
 		// A module page (or index.md on a wiki generated before module pages
 		// existed) has no dependency record yet, so it would otherwise never be
 		// planned. Only pages this build can generate are added.
-		for _, page := range append([]string{IndexPage}, graph.current.Pages()...) {
+		for _, page := range required {
 			if _, ok := known[page]; ok {
 				continue
 			}
@@ -242,31 +256,56 @@ func groupRecords[T any](records []T, key func(T) string) map[string][]T {
 // moduleGraph holds the module selection before and after the proposed index,
 // which is what the module_* reasons compare.
 type moduleGraph struct {
-	previous modules.Selection
-	current  modules.Selection
-	before   map[string][]string
-	after    map[string][]string
+	previous          modules.Selection
+	current           modules.Selection
+	before            map[string][]string
+	after             map[string][]string
+	optionsUnknown    bool
+	configChanged     bool
+	visibilityChanged bool
 }
 
 func buildModuleGraph(opts PlanOptions) moduleGraph {
 	previousSnapshot := opts.Previous.Snapshot()
-	graph := moduleGraph{
-		previous: modules.Select(previousSnapshot, opts.ModuleOptions),
-		current:  modules.Select(opts.Current, opts.ModuleOptions),
+	previousOptions := opts.ModuleOptions
+	foundOptions := false
+	for _, dependency := range opts.Dependencies {
+		if dependency.Kind == KindIndex && dependency.Page == IndexPage && dependency.ModuleOptions != nil {
+			previousOptions = *dependency.ModuleOptions
+			foundOptions = true
+			break
+		}
 	}
-	graph.before = moduleEdgesBySlug(graph.previous, previousSnapshot.Imports)
-	graph.after = moduleEdgesBySlug(graph.current, opts.Current.Imports)
+	graph := moduleGraph{
+		previous:          modules.Select(previousSnapshot, previousOptions),
+		current:           modules.Select(opts.Current, opts.ModuleOptions),
+		optionsUnknown:    !foundOptions,
+		configChanged:     previousOptions != opts.ModuleOptions,
+		visibilityChanged: previousOptions.IncludeUnexported != opts.ModuleOptions.IncludeUnexported,
+	}
+	graph.before = moduleImportsBySlug(graph.previous, previousSnapshot.Imports)
+	graph.after = moduleImportsBySlug(graph.current, opts.Current.Imports)
 	return graph
 }
 
-// moduleEdgesBySlug indexes every internal edge under both endpoints, so a
-// module sees changes to what it imports and to what imports it.
-func moduleEdgesBySlug(selection modules.Selection, imports []index.ImportRecord) map[string][]string {
+// moduleImportsBySlug tracks the imports shown on each module page. Internal
+// edges are listed for both endpoints, and external targets for the importer.
+func moduleImportsBySlug(selection modules.Selection, imports []index.ImportRecord) map[string][]string {
 	edges := map[string][]string{}
 	for _, edge := range selection.InternalEdges(imports) {
 		label := edge.From + " -> " + edge.To
 		edges[edge.From] = append(edges[edge.From], label)
 		edges[edge.To] = append(edges[edge.To], label)
+	}
+	importsByFile := groupRecords(imports, func(record index.ImportRecord) string { return record.File })
+	for _, module := range selection.Modules {
+		var ownedImports []index.ImportRecord
+		for _, file := range module.Files {
+			ownedImports = append(ownedImports, importsByFile[file.Path]...)
+		}
+		for _, target := range selection.ExternalImports(module, ownedImports) {
+			edges[module.Slug] = append(edges[module.Slug], "external: "+target)
+		}
 	}
 	return edges
 }
@@ -293,6 +332,11 @@ func moduleReasons(dependency PageDependency, changes []Change, graph moduleGrap
 	if !reflect.DeepEqual(module.FilePaths(), sortedUnique(dependency.Files)) {
 		add("module_membership_changed", slug)
 	}
+	if graph.optionsUnknown {
+		add("module_config_changed", "modules")
+	} else if graph.visibilityChanged && module.HasMixedExportedSymbols() {
+		add("module_config_changed", "modules.include_unexported")
+	}
 	if !reflect.DeepEqual(sortedUnique(graph.before[slug]), sortedUnique(graph.after[slug])) {
 		add("import_edges_changed", slug)
 	}
@@ -304,8 +348,13 @@ func pageReasons(dependency PageDependency, changes []Change, generators map[str
 		reason := Reason{Code: code, Input: input}
 		reasons[code+"\x00"+input] = reason
 	}
-	if dependency.Kind == KindIndex && !reflect.DeepEqual(graph.previous.Pages(), graph.current.Pages()) {
-		add("module_membership_changed", IndexPage)
+	if dependency.Kind == KindIndex {
+		if !reflect.DeepEqual(graph.previous.Pages(), graph.current.Pages()) {
+			add("module_membership_changed", IndexPage)
+		}
+		if graph.optionsUnknown || graph.configChanged {
+			add("module_config_changed", "modules")
+		}
 	}
 	if dependency.Kind == KindModule {
 		moduleReasons(dependency, changes, graph, add)

@@ -14,7 +14,7 @@ const (
 	quickstartGenerator   = "quickstart/v1"
 	sourceMapGenerator    = "source-map/v1"
 	architectureGenerator = "architecture/v1"
-	indexGenerator        = "index/v1"
+	indexGenerator        = "index/v2"
 	moduleGenerator       = "module/v1"
 )
 
@@ -22,7 +22,7 @@ var (
 	quickstartInputs   = []string{"files", "git", "languages", "repo", "routes", "state", "symbols"}
 	sourceMapInputs    = []string{"configs", "errors", "files", "git", "imports", "languages", "routes", "state", "symbols"}
 	architectureInputs = []string{"files", "imports", "languages", "repo", "routes", "symbols"}
-	indexInputs        = []string{"files", "imports", "repo", "routes", "state", "symbols"}
+	indexInputs        = []string{"files", "git", "imports", "repo", "routes", "state", "symbols"}
 	moduleInputs       = []string{"files", "imports", "routes", "symbols"}
 )
 

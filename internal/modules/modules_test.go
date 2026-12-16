@@ -92,6 +92,18 @@ func TestSelectSkipsSecretLikeFilesAndDisambiguatesSlugs(t *testing.T) {
 	}
 }
 
+func TestSelectReservesEveryAssignedSlug(t *testing.T) {
+	var snapshot index.Snapshot
+	for _, file := range []string{"a/x.go", "a-2/x.go", "a_/x.go"} {
+		snapshot.Files = append(snapshot.Files, index.FileRecord{Path: file})
+		snapshot.Symbols = append(snapshot.Symbols, symbolsIn(file, 2)...)
+	}
+	selection := Select(snapshot, Options{MinSymbols: 2, MaxDepth: 3, MaxPages: 40})
+	if got, want := slugsOf(selection), []string{"a", "a-2", "a-3"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("slugs = %v, want %v", got, want)
+	}
+}
+
 func TestResolveMapsGoAndRelativeImportsToModules(t *testing.T) {
 	snapshot := index.Snapshot{
 		Repo:    index.RepoInfo{GoModule: "example.com/demo"},

@@ -2,6 +2,9 @@ package wiki
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 
@@ -9,6 +12,7 @@ import (
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/render"
+	"github.com/agentic-tooling/agentwiki/internal/update"
 )
 
 type GenerateOptions struct {
@@ -34,9 +38,10 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 		return GenerateResult{}, err
 	}
 
-	selection := modules.Select(idx.Snapshot(), ModuleOptions(opts.Config))
+	moduleOpts := ModuleOptions(opts.Config)
+	selection := modules.Select(idx.Snapshot(), moduleOpts)
 	renderOpts := pageOptions(opts.Config, opts.Version, architectureExists(baseDir))
-	pages, dependencies, err := buildModulePages(idx, selection, renderOpts)
+	pages, dependencies, err := buildModulePages(idx, selection, moduleOpts, renderOpts)
 	if err != nil {
 		return GenerateResult{}, err
 	}
@@ -59,12 +64,28 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 	if err != nil {
 		return GenerateResult{}, err
 	}
-	present, err := existingWikiPages(filepath.Join(baseDir, "wiki"))
+	present, err := loadWikiPages(filepath.Join(baseDir, "wiki"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return GenerateResult{}, err
+	}
+	previous, err := update.LoadDependencies(baseDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return GenerateResult{}, fmt.Errorf("load page dependencies: %w", err)
+	}
+	managed := managedModulePageHashes(previous)
+	if errors.Is(err, os.ErrNotExist) {
+		for _, dependency := range dependencies {
+			if content, exists := present[dependency.Page]; exists && update.HashBytes(content) == dependency.OutputHash {
+				managed[dependency.Page] = dependency.OutputHash
+			}
+		}
+	}
+	removals, err := modulePageRemovals(present, selection, managed)
 	if err != nil {
 		return GenerateResult{}, err
 	}
 	dependencies = append(dependencies, quickstart, sourceMap)
-	if _, err := commitPagesAndDependencies(baseDir, pages, dependencies, orphanModulePages(present, selection)); err != nil {
+	if _, err := commitPagesAndDependencies(baseDir, pages, dependencies, removals); err != nil {
 		return GenerateResult{}, err
 	}
 	return GenerateResult{Pages: names}, nil

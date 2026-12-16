@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/agentic-tooling/agentwiki/internal/modules"
 )
 
 const (
@@ -45,6 +47,7 @@ type PageDependency struct {
 	Files          []string             `json:"files,omitempty"`
 	Symbols        []SymbolDependency   `json:"symbols,omitempty"`
 	Citations      []CitationDependency `json:"citations,omitempty"`
+	ModuleOptions  *modules.Options     `json:"module_options,omitempty"`
 	InputHash      string               `json:"input_hash"`
 	OutputHash     string               `json:"output_hash"`
 }
@@ -99,7 +102,7 @@ func MergeDependencyState(state DependencyState, pages []PageDependency) (Depend
 	for _, page := range pages {
 		byPage[page.Page] = page
 	}
-	state.Pages = state.Pages[:0]
+	state.Pages = make([]PageDependency, 0, len(byPage))
 	for _, page := range byPage {
 		state.Pages = append(state.Pages, page)
 	}

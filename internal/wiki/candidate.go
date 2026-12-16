@@ -105,7 +105,7 @@ func buildDeterministicCandidate(idx index.Loaded, wikiDir, page string) (PageCa
 
 func buildIndexCandidate(opts candidateOptions) (PageCandidate, error) {
 	markdown := render.IndexMarkdown(opts.Index, opts.Selection, opts.RenderOpts)
-	dependency, err := buildPageDependency(opts.Index, IndexPage, update.KindIndex, indexGenerator, "", "", "", markdown, indexInputs, nil, true)
+	dependency, err := buildIndexDependency(opts.Index, ModuleOptions(opts.Config), markdown)
 	if err != nil {
 		return PageCandidate{}, err
 	}
@@ -119,7 +119,7 @@ func buildModuleCandidate(opts candidateOptions, page string) (PageCandidate, er
 		return PageCandidate{}, fmt.Errorf("module page %s no longer has a qualifying directory", page)
 	}
 	markdown := render.ModuleMarkdown(opts.Index, module, opts.Selection, opts.RenderOpts)
-	dependency, err := buildModuleDependency(opts.Index, module, markdown)
+	dependency, err := buildModuleDependency(opts.Index, module, opts.RenderOpts, markdown)
 	if err != nil {
 		return PageCandidate{}, err
 	}

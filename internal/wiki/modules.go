@@ -1,8 +1,7 @@
 package wiki
 
 import (
-	"errors"
-	"io/fs"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -54,9 +53,9 @@ func pageOptions(cfg config.Config, version string, hasArchitecture bool) render
 
 // buildModulePages renders index.md plus one page per module, with the matching
 // dependency records.
-func buildModulePages(idx index.Loaded, selection modules.Selection, opts render.PageOptions) (map[string]string, []update.PageDependency, error) {
+func buildModulePages(idx index.Loaded, selection modules.Selection, moduleOpts modules.Options, opts render.PageOptions) (map[string]string, []update.PageDependency, error) {
 	pages := map[string]string{IndexPage: render.IndexMarkdown(idx, selection, opts)}
-	indexDependency, err := buildPageDependency(idx, IndexPage, update.KindIndex, indexGenerator, "", "", "", pages[IndexPage], indexInputs, nil, true)
+	indexDependency, err := buildIndexDependency(idx, moduleOpts, pages[IndexPage])
 	if err != nil {
 		return nil, nil, err
 	}
@@ -64,7 +63,7 @@ func buildModulePages(idx index.Loaded, selection modules.Selection, opts render
 	for _, module := range selection.Modules {
 		markdown := render.ModuleMarkdown(idx, module, selection, opts)
 		pages[module.Page] = markdown
-		dependency, err := buildModuleDependency(idx, module, markdown)
+		dependency, err := buildModuleDependency(idx, module, opts, markdown)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -73,10 +72,20 @@ func buildModulePages(idx index.Loaded, selection modules.Selection, opts render
 	return pages, dependencies, nil
 }
 
+func buildIndexDependency(idx index.Loaded, moduleOpts modules.Options, markdown string) (update.PageDependency, error) {
+	dependency, err := buildPageDependency(idx, IndexPage, update.KindIndex, indexGenerator, "", "", "", markdown, indexInputs, nil, true)
+	dependency.ModuleOptions = &moduleOpts
+	return dependency, err
+}
+
 // buildModuleDependency narrows the generic page dependency to the module's own
 // records, which is what gives update its per-module cost.
-func buildModuleDependency(idx index.Loaded, module modules.Module, markdown string) (update.PageDependency, error) {
-	dependency, err := buildPageDependency(idx, module.Page, update.KindModule, moduleGenerator, "", "", "", markdown, moduleInputs, module, true)
+func buildModuleDependency(idx index.Loaded, module modules.Module, opts render.PageOptions, markdown string) (update.PageDependency, error) {
+	input := struct {
+		Module            modules.Module
+		IncludeUnexported bool
+	}{Module: module, IncludeUnexported: opts.IncludeUnexported && module.HasMixedExportedSymbols()}
+	dependency, err := buildPageDependency(idx, module.Page, update.KindModule, moduleGenerator, "", "", "", markdown, moduleInputs, input, true)
 	if err != nil {
 		return update.PageDependency{}, err
 	}
@@ -88,53 +97,76 @@ func buildModuleDependency(idx index.Loaded, module modules.Module, markdown str
 	return dependency, nil
 }
 
-// orphanModulePages lists module pages present in the wiki that the current
-// selection no longer produces. Leaving them would break the index.md and
-// modules/ agreement that verify --strict enforces.
-func orphanModulePages(present []string, selection modules.Selection) []string {
-	expected := make(map[string]struct{}, len(selection.Modules))
-	for _, page := range selection.Pages() {
-		expected[page] = struct{}{}
-	}
-	var orphans []string
-	for _, page := range present {
-		if !strings.HasPrefix(page, "modules/") {
-			continue
-		}
-		if _, ok := expected[page]; !ok {
-			orphans = append(orphans, page)
+func managedModulePageHashes(state update.DependencyState) map[string]string {
+	hashes := make(map[string]string)
+	for _, dependency := range state.Pages {
+		if (dependency.Kind == update.KindIndex && dependency.Page == IndexPage) ||
+			(dependency.Kind == update.KindModule && isModulePage(dependency.Page)) {
+			hashes[dependency.Page] = dependency.OutputHash
 		}
 	}
-	sort.Strings(orphans)
-	return orphans
+	return hashes
 }
 
-// existingWikiPages lists the Markdown pages already on disk, relative to the
-// wiki directory.
-func existingWikiPages(wikiDir string) ([]string, error) {
-	var pages []string
-	err := filepath.WalkDir(wikiDir, func(file string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+// Recover ownership only where on-disk bytes match a previously recorded or
+// reproducible output. A filename alone is insufficient evidence.
+func recoverModulePageHashes(baseDir, indexHash string, present map[string][]byte, moduleOpts modules.Options, renderOpts render.PageOptions) (map[string]string, error) {
+	managed := make(map[string]string)
+	match := func(page, hash string) {
+		if content, ok := present[page]; ok && update.HashBytes(content) == hash {
+			managed[page] = hash
 		}
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
-			return nil
-		}
-		rel, err := filepath.Rel(wikiDir, file)
-		if err != nil {
-			return err
-		}
-		pages = append(pages, filepath.ToSlash(rel))
-		return nil
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
 	}
+	if successful, err := update.LoadSuccessfulState(baseDir); err == nil {
+		for page, hash := range successful.PageOutputs {
+			if page == IndexPage || isModulePage(page) {
+				match(page, hash)
+			}
+		}
+	}
+	previous, err := index.Load(baseDir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load previous index for dependency recovery: %w", err)
+	}
+	if previous.State.IndexHash != indexHash {
+		return nil, fmt.Errorf("persisted index changed after planning: %s != %s", previous.State.IndexHash, indexHash)
+	}
+	selection := modules.Select(previous.Snapshot(), moduleOpts)
+	match(IndexPage, update.HashBytes([]byte(render.IndexMarkdown(previous, selection, renderOpts))))
+	for _, module := range selection.Modules {
+		match(module.Page, update.HashBytes([]byte(render.ModuleMarkdown(previous, module, selection, renderOpts))))
+	}
+	return managed, nil
+}
+
+// modulePageRemovals checks existing files in the generated namespace and
+// returns only previously managed pages whose original bytes can be removed.
+func modulePageRemovals(present map[string][]byte, selection modules.Selection, managed map[string]string) ([]string, error) {
+	expected := make(map[string]bool, len(selection.Modules)+1)
+	expected[IndexPage] = true
+	for _, module := range selection.Modules {
+		expected[module.Page] = true
+	}
+	var pages, removals []string
+	for page := range present {
+		if page == IndexPage || strings.HasPrefix(page, "modules/") {
+			pages = append(pages, page)
+		}
 	}
 	sort.Strings(pages)
-	return pages, nil
+	for _, page := range pages {
+		hash, owned := managed[page]
+		if !owned {
+			return nil, fmt.Errorf("unmanaged wiki page %s conflicts with generated module pages; move it before retrying", page)
+		}
+		if !expected[page] {
+			if update.HashBytes(present[page]) != hash {
+				return nil, fmt.Errorf("retired module page %s has local edits; move it before retrying", page)
+			}
+			removals = append(removals, page)
+		}
+	}
+	return removals, nil
 }
 
 func architectureExists(baseDir string) bool {
@@ -144,23 +176,4 @@ func architectureExists(baseDir string) bool {
 
 func isModulePage(page string) bool {
 	return path.Dir(page) == "modules" && strings.HasSuffix(page, ".md")
-}
-
-// removeStrings returns values without any member of drop, preserving order.
-func removeStrings(values, drop []string) []string {
-	if len(drop) == 0 {
-		return values
-	}
-	excluded := make(map[string]struct{}, len(drop))
-	for _, value := range drop {
-		excluded[value] = struct{}{}
-	}
-	kept := make([]string, 0, len(values))
-	for _, value := range values {
-		if _, ok := excluded[value]; ok {
-			continue
-		}
-		kept = append(kept, value)
-	}
-	return kept
 }

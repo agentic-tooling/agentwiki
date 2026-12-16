@@ -289,9 +289,6 @@ func applySuccessfulStateFallback(baseDir string, dependencies update.Dependency
 	if err != nil {
 		return err
 	}
-	if len(pages) == 0 {
-		return fmt.Errorf("%s and no generated pages are available for recovery", reason)
-	}
 	options.FallbackPages = pages
 	options.FallbackReason = reason
 	return nil
