@@ -104,21 +104,23 @@ binary reports those values through `agentwiki version`.
 Pushes to `main` run the release workflow. Before any tag or publication is
 created, the workflow runs formatting, vet, uncached tests, and build gates.
 
-If no strict release tag exists, the first automatic release bootstraps exactly
-`v0.0.1`. This intentionally ignores legacy pre-tag history, which includes old
-non-Conventional subjects.
+If no strict release tag exists, the first automatic release bootstraps at
+`v0.0.1`. The bootstrap checks for breaking markers and accepts legacy pre-tag
+subjects that predate the Conventional Commit requirement.
 
-After a release tag exists, the workflow finds the latest strict `vX.Y.Z` tag
-and feeds the IDs and subjects of non-merge commits after that tag into the
-repository release policy:
+After a release tag exists, the workflow finds the latest strict `v0.Y.Z` tag
+and uses non-merge commits after that tag to determine the release bump:
 
-- `feat` or any breaking marker: minor
+- `feat`: minor
 - `fix`, `perf`, `refactor`, `revert`: patch
 - `docs`, `test`, `ci`, `build`, `style`, `chore`: no release by themselves
 
-Malformed post-tag Conventional Commit subjects fail closed. If the policy
-returns `no release`, the workflow exits successfully without creating a tag,
-release, or image.
+The workflow rejects `!` in Conventional Commit headers and case-insensitive
+`BREAKING CHANGE:` or `BREAKING-CHANGE:` markers anywhere at the start of a
+message line, including merge commit bodies. Malformed post-tag Conventional
+Commit subjects and historical major release tags also fail the workflow. If
+the policy returns `no release`, the workflow exits successfully without creating
+a tag, release, or image.
 
 The automated resolver skips the `.gitignore` change from PR #62 only when both
 its full commit ID `2033b274424148d474f4c422e271f57ec189cdc2` and subject
@@ -130,23 +132,24 @@ the remote tag does not already exist. It never force-pushes.
 
 ## Pull Request Checks
 
-The `PR Title` workflow validates both the title and each non-merge commit
-subject introduced by the PR. It checks the commits reachable from the PR head
-that are absent from the PR base, including for branches from forks. This check
-runs before a merge method is chosen so that merge commits and rebases preserve
-valid subjects. For a squash merge, use the validated PR title as the final
-commit subject.
+The `PR Title` workflow validates the title and each non-merge commit subject
+introduced by the PR. It checks every introduced commit message for breaking
+markers, including merge commit bodies and commits on forks. For a squash merge,
+use the validated PR title as the final commit subject.
 
 ## Manual Tags And Backfill
 
-Maintainers may create a manual annotated tag, including a manual major release
-tag such as `v1.0.0`. Lightweight tags are rejected.
+Maintainers may create manual annotated `v0.Y.Z` release tags. The repository
+owner must decide when to release a new major and update the release policy
+before publishing it.
 
-A strict tag push validates the tag, resolves its target commit, uses that
-commit timestamp as the build date, and publishes from the exact tag target.
+A tag push validates the tag and checks the target's history for breaking
+markers. The scan stops at the highest lower-version annotated `v0.Y.Z` tag
+reachable from the target, or includes the full history for the first release.
+The build uses the exact target commit and its timestamp.
 
-For recovery, run the `Release` workflow manually with an existing strict
-annotated tag. Two safe boolean switches independently control missing outputs:
+For recovery, run the `Release` workflow manually with an existing annotated
+`v0.Y.Z` tag. Two boolean switches independently control missing outputs:
 
 - `publish_github_release`: create the GitHub Release when it does not already
   exist.

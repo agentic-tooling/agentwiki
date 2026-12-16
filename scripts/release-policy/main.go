@@ -31,6 +31,7 @@ var commitIDPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 type historyCommit struct {
 	id      string
 	subject string
+	merge   bool
 }
 
 func main() {
@@ -48,6 +49,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runValidateSubject(args[1:], stdin, stdout, stderr)
 	case "validate-history":
 		return runValidateHistory(args[1:], stdin, stdout, stderr)
+	case "validate-breaking-markers":
+		if len(args) != 1 {
+			printUsage(stderr)
+			return exitUsage
+		}
+		if _, err := readGitLog(stdin); err != nil {
+			fmt.Fprintf(stderr, "validate breaking markers: %v\n", err)
+			return exitError
+		}
+		fmt.Fprintln(stdout, "valid")
+		return exitOK
 	case "validate-tag":
 		return runValidateTag(args[1:], stdout, stderr)
 	case "next-version":
@@ -61,7 +73,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func runValidateHistory(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
-		fmt.Fprintln(stderr, "validate-history reads NUL-delimited commit IDs and subjects from stdin")
+		fmt.Fprintln(stderr, "validate-history reads NUL-delimited Git log records from stdin")
 		return exitUsage
 	}
 	commits, err := readGitLog(stdin)
@@ -70,6 +82,9 @@ func runValidateHistory(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return exitError
 	}
 	for _, commit := range commits {
+		if commit.merge {
+			continue
+		}
 		if _, err := releasepolicy.ParseSubject(commit.subject); err != nil {
 			fmt.Fprintf(stderr, "commit %s subject %q must be a Conventional Commit subject: %v\n", commit.id, commit.subject, err)
 			return exitError
@@ -117,10 +132,10 @@ func runValidateTag(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if flags.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: release-policy validate-tag vX.Y.Z")
+		fmt.Fprintln(stderr, "usage: release-policy validate-tag v0.Y.Z")
 		return exitUsage
 	}
-	version, err := releasepolicy.ParseTag(flags.Arg(0))
+	version, err := releasepolicy.ParseReleaseTag(flags.Arg(0))
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return exitError
@@ -132,8 +147,8 @@ func runValidateTag(args []string, stdout, stderr io.Writer) int {
 func runNextVersion(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("next-version", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	latest := flags.String("latest", "", "latest vX.Y.Z release tag")
-	gitLog := flags.Bool("git-log", false, "read NUL-delimited commit IDs and subjects instead of newline-delimited subjects")
+	latest := flags.String("latest", "", "latest v0.Y.Z release tag")
+	gitLog := flags.Bool("git-log", false, "read NUL-delimited Git log records instead of newline-delimited subjects")
 	if err := flags.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -173,7 +188,7 @@ func readReleaseSubjects(stdin io.Reader) ([]string, error) {
 	}
 	subjects := make([]string, 0, len(commits))
 	for _, commit := range commits {
-		if commit.id == legacyIgnoreCommitID && commit.subject == legacyIgnoreSubject {
+		if commit.merge || (commit.id == legacyIgnoreCommitID && commit.subject == legacyIgnoreSubject) {
 			continue
 		}
 		subjects = append(subjects, commit.subject)
@@ -181,7 +196,8 @@ func readReleaseSubjects(stdin io.Reader) ([]string, error) {
 	return subjects, nil
 }
 
-// readGitLog decodes git log -z --format=%H%x00%s output.
+// readGitLog decodes git log -z --format='%H%x00%P%x00%s%x00%B' output.
+// It checks the raw message before callers can skip merges or legacy subjects.
 func readGitLog(stdin io.Reader) ([]historyCommit, error) {
 	reader := bufio.NewReader(stdin)
 	var commits []historyCommit
@@ -197,11 +213,30 @@ func readGitLog(stdin io.Reader) ([]historyCommit, error) {
 		if !commitIDPattern.MatchString(id) {
 			return nil, fmt.Errorf("invalid commit ID %q", id)
 		}
+		parents, err := reader.ReadString(0)
+		if err != nil {
+			return nil, fmt.Errorf("read parent IDs for commit %s: %w", id, err)
+		}
+		parents = parents[:len(parents)-1]
+		if parents != "" {
+			for parent := range strings.SplitSeq(parents, " ") {
+				if !commitIDPattern.MatchString(parent) {
+					return nil, fmt.Errorf("invalid parent ID %q for commit %s", parent, id)
+				}
+			}
+		}
 		subject, err := reader.ReadString(0)
 		if err != nil {
 			return nil, fmt.Errorf("read subject for commit %s: %w", id, err)
 		}
-		commits = append(commits, historyCommit{id: id, subject: subject[:len(subject)-1]})
+		message, err := reader.ReadString(0)
+		if err != nil {
+			return nil, fmt.Errorf("read message for commit %s: %w", id, err)
+		}
+		if err := releasepolicy.ValidateBreakingMarkers(message[:len(message)-1]); err != nil {
+			return nil, fmt.Errorf("commit %s: %w", id, err)
+		}
+		commits = append(commits, historyCommit{id: id, subject: subject[:len(subject)-1], merge: strings.Contains(parents, " ")})
 	}
 }
 
@@ -220,6 +255,7 @@ func readSubjects(stdin io.Reader) ([]string, error) {
 func printUsage(stderr io.Writer) {
 	fmt.Fprintln(stderr, "usage: release-policy validate-subject [--pr-title] < subject")
 	fmt.Fprintln(stderr, "       release-policy validate-history < git-log")
-	fmt.Fprintln(stderr, "       release-policy validate-tag vX.Y.Z")
-	fmt.Fprintln(stderr, "       release-policy next-version [--latest vX.Y.Z] [--git-log] < history")
+	fmt.Fprintln(stderr, "       release-policy validate-breaking-markers < git-log")
+	fmt.Fprintln(stderr, "       release-policy validate-tag v0.Y.Z")
+	fmt.Fprintln(stderr, "       release-policy next-version [--latest v0.Y.Z] [--git-log] < history")
 }
