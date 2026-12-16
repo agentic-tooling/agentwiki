@@ -3,6 +3,7 @@ package diagram
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,19 @@ type Artifact struct {
 type Set map[string]Artifact
 
 func ModulePath(slug string) string { return "diagrams/modules/" + slug + ".mmd" }
+
+func ImagePath(textPath, format string) string {
+	return strings.TrimSuffix(textPath, ".mmd") + "." + format
+}
+
+func IsImagePath(name string) bool {
+	ext := path.Ext(name)
+	return (ext == ".svg" || ext == ".png") && IsPath(TextPath(name))
+}
+
+func IsArtifactPath(name string) bool { return IsPath(name) || IsImagePath(name) }
+
+func TextPath(image string) string { return strings.TrimSuffix(image, path.Ext(image)) + ".mmd" }
 
 func OwnerPage(name string) string {
 	if name == ImportsPath {
@@ -60,6 +74,10 @@ func (set Set) Paths() []string {
 }
 
 func (set Set) EmbedFor(page string) string {
+	return set.RenderedEmbedFor(page, "")
+}
+
+func (set Set) RenderedEmbedFor(page, image string) string {
 	name := ImportsPath
 	if page != IndexPage {
 		slug, ok := strings.CutPrefix(page, "modules/")
@@ -69,7 +87,14 @@ func (set Set) EmbedFor(page string) string {
 		name = ModulePath(strings.TrimSuffix(slug, ".md"))
 	}
 	if artifact := set[name]; artifact.Embed {
-		return Section + "```mermaid\n" + artifact.Text + "```\n"
+		text := "```mermaid\n" + artifact.Text + "```\n"
+		if image == "" {
+			return Section + text
+		}
+		if page != IndexPage {
+			image = "../" + image
+		}
+		return Section + "![Dependency diagram](" + image + ")\n\n<details>\n<summary>Mermaid source</summary>\n\n" + text + "\n</details>\n"
 	}
 	return ""
 }

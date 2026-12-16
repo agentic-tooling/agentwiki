@@ -31,6 +31,7 @@ type UpdateOptions struct {
 	Harness         harness.Harness
 	Model           string
 	Timeout         time.Duration
+	Render          RenderOptions
 	Now             func() time.Time
 	// Version pins the agentwiki version stamped into index.md; empty resolves
 	// the build's own version.
@@ -38,16 +39,17 @@ type UpdateOptions struct {
 }
 
 type UpdateResult struct {
-	Command         string                 `json:"command"`
-	AlreadyCurrent  bool                   `json:"already_current"`
-	EvaluatedPages  []string               `json:"evaluated_pages"`
-	ChangedPages    []string               `json:"changed_pages"`
-	RemovedPages    []string               `json:"removed_pages,omitempty"`
-	ChangedDiagrams []string               `json:"changed_diagrams,omitempty"`
-	RemovedDiagrams []string               `json:"removed_diagrams,omitempty"`
-	ProseDiscarded  []ProseDiscard         `json:"prose_discarded,omitempty"`
-	Verification    verify.Report          `json:"verification"`
-	State           update.SuccessfulState `json:"state"`
+	Command          string                 `json:"command"`
+	AlreadyCurrent   bool                   `json:"already_current"`
+	EvaluatedPages   []string               `json:"evaluated_pages"`
+	ChangedPages     []string               `json:"changed_pages"`
+	RemovedPages     []string               `json:"removed_pages,omitempty"`
+	ChangedDiagrams  []string               `json:"changed_diagrams,omitempty"`
+	RemovedDiagrams  []string               `json:"removed_diagrams,omitempty"`
+	DiagramsRendered []string               `json:"diagrams_rendered,omitempty"`
+	ProseDiscarded   []ProseDiscard         `json:"prose_discarded,omitempty"`
+	Verification     verify.Report          `json:"verification"`
+	State            update.SuccessfulState `json:"state"`
 }
 
 func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) {
@@ -85,7 +87,8 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	}
 	moduleOpts := ModuleOptions(cfg)
 	selection := modules.Select(proposed.Snapshot(), moduleOpts)
-	diagrams := diagram.Build(selection, proposed.Imports, cfg.ResolvedDiagrams())
+	settings := cfg.ResolvedDiagrams()
+	diagrams := diagram.Build(selection, proposed.Imports, settings)
 	renderOpts := pageOptions(cfg, opts.Version, architectureExists(baseDir))
 	virtualPages, err := loadWikiPages(filepath.Join(baseDir, "wiki"))
 	if err != nil {
@@ -148,20 +151,29 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 		delete(virtualPages, page)
 	}
 	diagramNames := make([]string, 0, len(opts.Plan.Diagrams))
+	var imageNames []string
 	for _, item := range opts.Plan.Diagrams {
-		diagramNames = append(diagramNames, item.Page)
+		if diagram.IsImagePath(item.Page) {
+			imageNames = append(imageNames, item.Page)
+		} else {
+			diagramNames = append(diagramNames, item.Page)
+		}
 	}
 	managedDiagrams := managedDiagramHashes(baseDir, recoveryIndex, cfg, baseDependencies, virtualPages, !opts.DependencyValid)
 	staged, err := stageDiagrams(baseDir, proposed, diagrams, diagramNames, managedDiagrams, virtualPages)
 	if err != nil {
 		return UpdateResult{}, err
 	}
+	images, err := prepareImages(opts.Root, baseDir, diagrams, settings, imageNames, baseDependencies, managedDiagrams, virtualPages, opts.Render)
+	if err != nil {
+		return UpdateResult{}, err
+	}
 	candidates, audit, err := buildCandidates(ctx, candidateOptions{
 		Root: opts.Root, BaseDir: baseDir, IndexDir: filepath.Join(baseDir, "index"), WikiDir: cfg.WikiDir,
 		Config: cfg, Index: proposed, Selection: selection,
-		Diagrams:   diagrams,
+		Diagrams: diagrams, DiagramImages: images.embeds,
 		RenderOpts: renderOpts,
-		Pages:      pages, KnownPages: candidatePageSet(virtualPages, pages), PreviousProse: previousProse, RegenerateProse: regenerate,
+		Pages:      pages, KnownPages: candidatePageSet(virtualPages, pages, images.jobs), PreviousProse: previousProse, RegenerateProse: regenerate,
 		RelinkArchitecture: relinkArchitecture,
 		Harness:            opts.Harness, Model: opts.Model, Timeout: opts.Timeout,
 	})
@@ -186,11 +198,18 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	for _, candidate := range staged.candidates {
 		dependencies = append(dependencies, candidate.Dependency)
 	}
+	imageCandidates, rendered, err := images.render(ctx, opts.Root, baseDir, proposed, opts.Render, virtualPages)
+	if err != nil {
+		return UpdateResult{}, withAuditError(baseDir, audit, err)
+	}
+	for _, candidate := range imageCandidates {
+		dependencies = append(dependencies, candidate.Dependency)
+	}
 	merged, err := update.MergeDependencyState(baseDependencies, dependencies)
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
-	merged = update.RemovePages(merged, append(retired, staged.retired...))
+	merged = update.RemovePages(merged, slices.Concat(retired, staged.retired, images.retired))
 	report, err := verifyCandidateWiki(cfg, proposed, selection, diagrams, virtualPages)
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
@@ -229,9 +248,9 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	if err := ctx.Err(); err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
-	changedFiles := append(slices.Clone(changedPages), staged.changed...)
-	removedFiles := append(slices.Clone(removedPages), staged.removed...)
-	rollback, err := commitStagedUpdate(baseDir, stageDir, append(candidates, staged.candidates...), changedFiles, removedFiles, merged)
+	changedFiles := slices.Concat(changedPages, staged.changed, rendered)
+	removedFiles := slices.Concat(removedPages, staged.removed, images.removed)
+	rollback, err := commitStagedUpdate(baseDir, stageDir, slices.Concat(candidates, staged.candidates, imageCandidates), changedFiles, removedFiles, merged)
 	if err != nil {
 		return UpdateResult{}, withAuditError(baseDir, audit, err)
 	}
@@ -254,7 +273,7 @@ func ApplyUpdate(ctx context.Context, opts UpdateOptions) (UpdateResult, error) 
 	sort.Strings(changedPages)
 	sort.Strings(pages)
 	sort.Strings(removedPages)
-	return UpdateResult{Command: "update", EvaluatedPages: pages, ChangedPages: changedPages, RemovedPages: removedPages, ChangedDiagrams: staged.changed, RemovedDiagrams: staged.removed, ProseDiscarded: discarded, Verification: report, State: successful}, nil
+	return UpdateResult{Command: "update", EvaluatedPages: pages, ChangedPages: changedPages, RemovedPages: removedPages, ChangedDiagrams: staged.changed, RemovedDiagrams: slices.Concat(staged.removed, images.removed), DiagramsRendered: rendered, ProseDiscarded: discarded, Verification: report, State: successful}, nil
 }
 
 func loadWikiPages(wikiDir string) (map[string][]byte, error) {
@@ -281,15 +300,19 @@ func loadWikiPages(wikiDir string) (map[string][]byte, error) {
 			return err
 		}
 		name := filepath.ToSlash(rel)
-		if !strings.EqualFold(filepath.Ext(name), ".md") && !diagram.IsPath(name) {
-			return nil
-		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("wiki path %s is not a regular file", file)
+			if strings.EqualFold(filepath.Ext(name), ".md") || diagram.IsArtifactPath(name) {
+				return fmt.Errorf("wiki path %s is not a regular file", file)
+			}
+			return nil
+		}
+		if !strings.EqualFold(filepath.Ext(name), ".md") && !diagram.IsArtifactPath(name) {
+			pages[name] = nil // Only presence is needed for other image references.
+			return nil
 		}
 		content, err := os.ReadFile(file)
 		if err != nil {

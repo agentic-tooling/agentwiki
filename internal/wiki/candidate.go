@@ -36,6 +36,7 @@ type candidateOptions struct {
 	Index              index.Loaded
 	Selection          modules.Selection
 	Diagrams           diagram.Set
+	DiagramImages      map[string]string
 	RenderOpts         render.PageOptions
 	Pages              []string
 	KnownPages         map[string]struct{}
@@ -119,7 +120,7 @@ func buildCandidates(ctx context.Context, opts candidateOptions) ([]PageCandidat
 		if err := applyPageLinks(&candidates[i], opts.WikiDir, index.Head(opts.Index.Git), links); err != nil {
 			return nil, audit, err
 		}
-		if err := embedDiagram(&candidates[i], opts.Diagrams); err != nil {
+		if err := embedDiagram(&candidates[i], opts.Diagrams, opts.DiagramImages[candidates[i].Name]); err != nil {
 			return nil, audit, err
 		}
 	}
@@ -314,7 +315,7 @@ func buildArchitectureCandidate(ctx context.Context, opts candidateOptions) (Pag
 		Model:    opts.Model,
 		Timeout:  harness.DefaultTimeout(opts.Timeout),
 	}
-	result, audit, err := runValidatedHarness(ctx, opts.Harness, request, opts.Index)
+	result, audit, err := runValidatedHarness(ctx, opts.Harness, request, opts.Index, opts.KnownPages)
 	if err != nil {
 		return PageCandidate{}, audit, err
 	}

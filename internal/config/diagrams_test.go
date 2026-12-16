@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -12,8 +13,12 @@ func TestDiagramsConfigDefaultsValidationAndRoundTrip(t *testing.T) {
 		want       Diagrams
 		valid      bool
 	}{
-		{name: "legacy", yaml: "wiki_dir: .agentwiki\n", want: Diagrams{Enabled: true, MaxNodes: 30}, valid: true},
-		{name: "disabled", yaml: "diagrams:\n  enabled: false\n  max_nodes: 12\n", want: Diagrams{Enabled: false, MaxNodes: 12}, valid: true},
+		{name: "legacy", yaml: "wiki_dir: .agentwiki\n", want: Diagrams{Enabled: true, MaxNodes: 30, Format: "svg"}, valid: true},
+		{name: "disabled", yaml: "diagrams:\n  enabled: false\n  max_nodes: 12\n", want: Diagrams{Enabled: false, MaxNodes: 12, Format: "svg"}, valid: true},
+		{name: "renderer", yaml: "diagrams:\n  renderer: \"render -i {input} -o {output}\"\n  format: png\n", want: Diagrams{Enabled: true, MaxNodes: 30, Renderer: "render -i {input} -o {output}", Format: "png"}, valid: true},
+		{name: "unknown format", yaml: "diagrams:\n  format: jpeg\n"},
+		{name: "missing placeholder", yaml: "diagrams:\n  renderer: render {input}\n"},
+		{name: "unclosed quote", yaml: "diagrams:\n  renderer: render {input} '{output}\n"},
 		{name: "zero cap", yaml: "diagrams:\n  max_nodes: 0\n"},
 		{name: "invalid flag", yaml: "diagrams:\n  enabled: bogus\n"},
 	} {
@@ -40,5 +45,13 @@ func TestDiagramsConfigDefaultsValidationAndRoundTrip(t *testing.T) {
 				t.Fatalf("round-tripped settings = %+v, err=%v", cfg.ResolvedDiagrams(), err)
 			}
 		})
+	}
+}
+
+func TestRendererArgsPreservesLiteralArgumentBoundaries(t *testing.T) {
+	got, err := RendererArgs(`"/opt/render tools/renderer" --input="{input}" '{output}' "two words" '' '$(should-not-run)' a\ b ;`)
+	want := []string{"/opt/render tools/renderer", "--input={input}", "{output}", "two words", "", "$(should-not-run)", "a b", ";"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("RendererArgs returned %q, %v; want %q", got, err, want)
 	}
 }

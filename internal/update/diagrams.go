@@ -14,7 +14,7 @@ func planDiagrams(opts PlanOptions, graph moduleGraph) (map[string][]Reason, []P
 		if dependency.Page == IndexPage && dependency.DiagramOptions != nil {
 			previous = *dependency.DiagramOptions
 		}
-		if dependency.Kind == KindDiagram {
+		if dependency.Kind == KindDiagram && diagram.IsPath(dependency.Page) {
 			known[dependency.Page] = dependency
 		}
 	}
@@ -26,7 +26,7 @@ func planDiagrams(opts PlanOptions, graph moduleGraph) (map[string][]Reason, []P
 	}
 	before := diagram.Build(graph.previous, opts.Previous.Imports, previous)
 	after := diagram.Build(graph.current, opts.Current.Imports, settings)
-	configChanged := previous != settings
+	configChanged := previous.Enabled != settings.Enabled || previous.MaxNodes != settings.MaxNodes
 	membershipChanged := !slices.Equal(graph.previous.Pages(), graph.current.Pages())
 	reason := func(owner string) Reason {
 		switch {
@@ -83,5 +83,69 @@ func planDiagrams(opts PlanOptions, graph moduleGraph) (map[string][]Reason, []P
 			plans = append(plans, PagePlan{Page: name, Reasons: reasons})
 		}
 	}
-	return pageReasons, plans
+	imagePlans, embeds := planImages(opts, after, settings)
+	for _, dependency := range opts.Dependencies {
+		if dependency.Kind != KindIndex && dependency.Kind != KindModule {
+			continue
+		}
+		if dependency.DiagramImage != embeds[dependency.Page] && len(pageReasons[dependency.Page]) == 0 {
+			pageReasons[dependency.Page] = []Reason{{Code: "diagram_config_changed", Input: "diagrams.renderer"}}
+		}
+	}
+	return pageReasons, append(plans, imagePlans...)
+}
+
+func planImages(opts PlanOptions, diagrams diagram.Set, settings config.Diagrams) ([]PagePlan, map[string]string) {
+	known := make(map[string]PageDependency)
+	var names []string
+	for _, dep := range opts.Dependencies {
+		if dep.Kind == KindDiagram && diagram.IsImagePath(dep.Page) {
+			known[dep.Page] = dep
+			names = append(names, dep.Page)
+		}
+	}
+	expected := make(map[string]string)
+	embeds := make(map[string]string)
+	if settings.RendersImages() {
+		for _, artifact := range diagrams {
+			image := diagram.ImagePath(artifact.Path, settings.Format)
+			names = append(names, image)
+			expected[image] = HashBytes([]byte(artifact.Text))
+			if artifact.Embed {
+				embeds[artifact.OwnerPage] = image
+			}
+		}
+	}
+	if opts.FallbackReason != "" {
+		for _, name := range opts.FallbackPages {
+			if diagram.IsImagePath(name) {
+				names = append(names, name)
+			}
+		}
+	}
+	var plans []PagePlan
+	for _, name := range sortedUnique(names) {
+		dep := known[name]
+		var reason string
+		switch {
+		case opts.FallbackReason != "":
+			reason = opts.FallbackReason
+		case expected[name] == "" || (dep.Page != "" && dep.RendererHash != HashBytes([]byte(settings.Renderer))):
+			reason = "diagram_config_changed"
+		case dep.Page == "":
+			reason = "diagram_image_missing"
+		case dep.InputHash != expected[name]:
+			reason = "diagram_input_changed"
+		case opts.CurrentPageOutputs != nil:
+			if output, ok := opts.CurrentPageOutputs[name]; !ok {
+				reason = "diagram_image_missing"
+			} else if output != dep.OutputHash {
+				reason = "diagram_image_changed"
+			}
+		}
+		if reason != "" {
+			plans = append(plans, PagePlan{Page: name, Reasons: []Reason{{Code: reason, Input: name}}})
+		}
+	}
+	return plans, embeds
 }

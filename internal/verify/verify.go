@@ -94,6 +94,10 @@ func Run(opts Options) (Report, error) {
 	}
 	contents := make(map[string][]byte, len(pages))
 	for _, page := range pages {
+		if !strings.EqualFold(path.Ext(page), ".md") && !diagram.IsPath(page) {
+			contents[page] = nil // Image verification checks presence, not bytes.
+			continue
+		}
 		pagePath := filepath.Join(wikiDir, filepath.FromSlash(page))
 		info, err := os.Lstat(pagePath)
 		if err != nil {
@@ -141,7 +145,7 @@ func (report *Report) CheckModuleCitations(selection modules.Selection) {
 func VerifyPages(wikiDir string, idx index.Loaded, contents map[string][]byte) Report {
 	pages := make([]string, 0, len(contents))
 	for page := range contents {
-		if !diagram.IsPath(page) {
+		if strings.EqualFold(path.Ext(page), ".md") {
 			pages = append(pages, page)
 		}
 	}
@@ -157,7 +161,7 @@ func VerifyPages(wikiDir string, idx index.Loaded, contents map[string][]byte) R
 	files := fileRecords(idx.Files)
 	symbols := symbolRecords(idx.Symbols)
 	known := make(map[string]struct{}, len(pages))
-	for _, page := range pages {
+	for page := range contents {
 		known[page] = struct{}{}
 	}
 	for _, page := range pages {
@@ -168,20 +172,32 @@ func VerifyPages(wikiDir string, idx index.Loaded, contents map[string][]byte) R
 			report.checkCitation(citation, files, symbols)
 		}
 		report.checkLinks(page, content, known)
+		report.checkImages(page, content, known)
 	}
 	report.checkModuleIndex(pages, contents)
 	report.OK = len(report.Errors) == 0
 	return report
 }
 
-// ValidatePageLinks checks links in a proposed fragment against the wiki paths
-// that will exist once the calling command commits its candidate pages.
+// ValidatePageLinks checks links and images in a proposed fragment against the
+// wiki paths that will exist once the caller commits its candidates.
 func ValidatePageLinks(page string, content []byte, known map[string]struct{}) error {
 	var report Report
 	report.checkLinks(page, content, known)
 	if len(report.Errors) > 0 {
 		first := report.Errors[0]
 		return fmt.Errorf("%s links to %s: %s", page, first.File, first.Message)
+	}
+	return ValidatePageImages(page, content, known)
+}
+
+// ValidatePageImages checks image references before prose is accepted.
+func ValidatePageImages(page string, content []byte, known map[string]struct{}) error {
+	var report Report
+	report.checkImages(page, content, known)
+	if len(report.Errors) > 0 {
+		first := report.Errors[0]
+		return fmt.Errorf("%s references image %s: %s", page, first.File, first.Message)
 	}
 	return nil
 }
@@ -558,15 +574,15 @@ func wikiArtifacts(wikiDir string) ([]string, error) {
 			return err
 		}
 		name := filepath.ToSlash(rel)
-		if !strings.EqualFold(filepath.Ext(name), ".md") && !diagram.IsPath(name) {
-			return nil
-		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("wiki path %s is not a regular file", absPath)
+			if strings.EqualFold(filepath.Ext(name), ".md") || diagram.IsArtifactPath(name) {
+				return fmt.Errorf("wiki path %s is not a regular file", absPath)
+			}
+			return nil
 		}
 		pages = append(pages, name)
 		return nil

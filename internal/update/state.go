@@ -60,6 +60,8 @@ type PageDependency struct {
 	Citations       []CitationDependency `json:"citations,omitempty"`
 	ModuleOptions   *modules.Options     `json:"module_options,omitempty"`
 	DiagramOptions  *config.Diagrams     `json:"diagram_options,omitempty"`
+	DiagramImage    string               `json:"diagram_image,omitempty"`
+	RendererHash    string               `json:"renderer_hash,omitempty"`
 	Prose           *ModuleProse         `json:"prose,omitempty"`
 	InputHash       string               `json:"input_hash"`
 	SourceInputHash string               `json:"source_input_hash,omitempty"`
@@ -228,7 +230,7 @@ func canonicalizeDependencies(state *DependencyState) error {
 		if page.Kind == "" || page.Generator == "" || page.IndexHash == "" || page.InputHash == "" || page.OutputHash == "" {
 			return fmt.Errorf("page dependency %s is missing required metadata", page.Page)
 		}
-		if page.Kind == KindDiagram && !diagram.IsPath(page.Page) {
+		if page.Kind == KindDiagram && !diagram.IsArtifactPath(page.Page) {
 			return fmt.Errorf("invalid diagram dependency path %s", page.Page)
 		}
 		if page.Prose != nil && (page.Kind != KindModule || page.Prose.InputHash == "" || page.Prose.Harness == "" ||

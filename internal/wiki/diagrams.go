@@ -11,10 +11,13 @@ import (
 	"github.com/agentic-tooling/agentwiki/internal/update"
 )
 
-const diagramGenerator = "mermaid-imports/v1"
+const (
+	diagramGenerator = "mermaid-imports/v1"
+	imageGenerator   = "mermaid-image/v1"
+)
 
-func embedDiagram(candidate *PageCandidate, diagrams diagram.Set) error {
-	embed := diagrams.EmbedFor(candidate.Name)
+func embedDiagram(candidate *PageCandidate, diagrams diagram.Set, image string) error {
+	embed := diagrams.RenderedEmbedFor(candidate.Name, image)
 	if embed == "" {
 		return nil
 	}
@@ -25,6 +28,7 @@ func embedDiagram(candidate *PageCandidate, diagrams diagram.Set) error {
 	}
 	candidate.Dependency.InputHash = inputHash
 	candidate.Dependency.OutputHash = update.HashBytes([]byte(candidate.Markdown))
+	candidate.Dependency.DiagramImage = image
 	return nil
 }
 
@@ -57,7 +61,7 @@ func managedDiagramHashes(baseDir string, idx index.Loaded, cfg config.Config, d
 	}
 	if successful, err := update.LoadSuccessfulState(baseDir); err == nil {
 		for name, hash := range successful.PageOutputs {
-			if diagram.IsPath(name) {
+			if diagram.IsArtifactPath(name) {
 				match(name, hash)
 			}
 		}

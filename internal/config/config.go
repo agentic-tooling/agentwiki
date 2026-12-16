@@ -59,7 +59,7 @@ type InitOptions struct {
 
 // Default returns the v0 default configuration.
 func Default() Config {
-	diagrams := Diagrams{Enabled: true, MaxNodes: DefaultDiagramMaxNodes}
+	diagrams := (Diagrams{Enabled: true}).WithDefaults()
 	return Config{
 		WikiDir:            DefaultWikiDir,
 		Harness:            "none",
@@ -115,6 +115,10 @@ func Write(path string, cfg Config) error {
 	if _, err := cfg.Links.Resolve(); err != nil {
 		return err
 	}
+	diagrams := cfg.ResolvedDiagrams()
+	if err := diagrams.validate(); err != nil {
+		return err
+	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
@@ -149,8 +153,9 @@ func Write(path string, cfg Config) error {
 	fmt.Fprintf(w, "  include_unexported: %t\n", modules.IncludeUnexported)
 	fmt.Fprintf(w, "  max_prompt_bytes: %d\n", modules.MaxPromptBytes)
 	fmt.Fprintf(w, "links:\n  style: %s\n  repo_url: %s\n", quoteYAMLString(cfg.Links.StyleOrDefault()), quoteYAMLString(cfg.Links.RepoURL))
-	diagrams := cfg.ResolvedDiagrams()
-	fmt.Fprintf(w, "diagrams:\n  enabled: %t\n  max_nodes: %d\n", diagrams.Enabled, diagrams.MaxNodes)
+	if _, err := fmt.Fprintf(w, "diagrams:\n  enabled: %t\n  max_nodes: %d\n  renderer: %s\n  format: %s\n", diagrams.Enabled, diagrams.MaxNodes, quoteYAMLString(diagrams.Renderer), quoteYAMLString(diagrams.Format)); err != nil {
+		return err
+	}
 	return w.Flush()
 }
 
@@ -288,6 +293,9 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	if _, err := cfg.Links.Resolve(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.ResolvedDiagrams().validate(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
