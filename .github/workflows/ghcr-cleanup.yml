@@ -1,0 +1,35 @@
+name: GHCR Cleanup
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ghcr-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.repository == 'agentic-tooling/agentwiki'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - name: Preview old image versions
+        # dataaxiom/ghcr-cleanup-action v1.2.2
+        uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f
+        with:
+          owner: agentic-tooling
+          package: agentwiki
+          # A release and its sha- tag point to the same multi-platform image.
+          keep-n-tagged: 10
+          delete-untagged: true
+          delete-partial-images: true
+          delete-ghost-images: true
+          validate: true
+          # Keep all triggers read-only until a maintainer checks the manifest plan.
+          dry-run: true
