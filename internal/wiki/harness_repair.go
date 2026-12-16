@@ -2,6 +2,7 @@ package wiki
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,40 +14,57 @@ import (
 const redactedInvalidDraft = "[redacted: prior invalid harness draft is not persisted]"
 
 func runValidatedHarness(ctx context.Context, h harness.Harness, request harness.RunRequest, idx index.Loaded) (harness.RunResult, *harnessAudit, error) {
+	return runHarnessWithRepair(ctx, h, request, func(markdown string) error {
+		return validateHarnessMarkdown(request.Page, markdown, idx)
+	}, 0)
+}
+
+type invalidHarnessMarkdown struct{ error }
+
+func (err *invalidHarnessMarkdown) Unwrap() error { return err.error }
+
+func runHarnessWithRepair(ctx context.Context, h harness.Harness, request harness.RunRequest, validate func(string) error, promptLimit int) (harness.RunResult, *harnessAudit, error) {
 	initial := request
 	initial.Purpose = "initial"
 	initial.Attempt = 1
 	result, attempt, err := invokeHarnessAttempt(ctx, h, initial)
 	audit := &harnessAudit{attempts: []harnessAttemptAudit{attempt}}
-	if err != nil {
+	if err != nil && (promptLimit == 0 || !errors.Is(err, harness.ErrEmptyMarkdown)) {
 		audit.attempts[0].err = err
 		return harness.RunResult{}, audit, fmt.Errorf("%s harness: %w", h.Name(), err)
 	}
-	if err := validateHarnessMarkdown(request.Page, result.Markdown, idx); err == nil {
+	validationErr := validate(result.Markdown)
+	if validationErr == nil {
 		return result, audit, nil
-	} else {
-		audit.attempts[0].err = err
-		repairPrompt, auditPrompt, buildErr := repairPrompt(request.Prompt, err, result.Markdown)
-		if buildErr != nil {
-			return harness.RunResult{}, audit, buildErr
-		}
-		repair := request
-		repair.Prompt = repairPrompt
-		repair.AuditPrompt = auditPrompt
-		repair.Purpose = "repair"
-		repair.Attempt = 2
-		repaired, repairAttempt, runErr := invokeHarnessAttempt(ctx, h, repair)
-		audit.attempts = append(audit.attempts, repairAttempt)
-		if runErr != nil {
-			audit.attempts[1].err = runErr
-			return harness.RunResult{}, audit, fmt.Errorf("%s harness repair: %w", h.Name(), runErr)
-		}
-		if err := validateHarnessMarkdown(request.Page, repaired.Markdown, idx); err != nil {
-			audit.attempts[1].err = err
-			return harness.RunResult{}, audit, fmt.Errorf("%s harness repair failed strict validation after 1 repair attempt: %w", h.Name(), err)
-		}
-		return repaired, audit, nil
 	}
+	audit.attempts[0].err = validationErr
+	repair := request
+	if promptLimit > 0 {
+		// Verifier feedback and the original evidence fit the module limit
+		// without including the rejected draft.
+		feedback := "\nRepair the rejected fragment. Validation error: " + validationErr.Error()
+		boundedFeedback := clipUTF8(feedback, promptLimit-len(repair.Prompt))
+		repair.Prompt += boundedFeedback
+		repair.PromptTruncated = repair.PromptTruncated || boundedFeedback != feedback
+	} else {
+		repair.Prompt, repair.AuditPrompt, err = repairPrompt(request.Prompt, validationErr, result.Markdown)
+		if err != nil {
+			return harness.RunResult{}, audit, err
+		}
+	}
+	repair.Purpose = "repair"
+	repair.Attempt = 2
+	repaired, repairAttempt, runErr := invokeHarnessAttempt(ctx, h, repair)
+	audit.attempts = append(audit.attempts, repairAttempt)
+	if runErr != nil && (promptLimit == 0 || !errors.Is(runErr, harness.ErrEmptyMarkdown)) {
+		audit.attempts[1].err = runErr
+		return harness.RunResult{}, audit, fmt.Errorf("%s harness repair: %w", h.Name(), runErr)
+	}
+	if err := validate(repaired.Markdown); err != nil {
+		audit.attempts[1].err = err
+		return harness.RunResult{}, audit, fmt.Errorf("%s harness repair failed strict validation after 1 repair attempt: %w", h.Name(), &invalidHarnessMarkdown{err})
+	}
+	return repaired, audit, nil
 }
 
 func invokeHarnessAttempt(ctx context.Context, h harness.Harness, request harness.RunRequest) (harness.RunResult, harnessAttemptAudit, error) {

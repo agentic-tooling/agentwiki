@@ -9,8 +9,9 @@ import (
 )
 
 var (
-	subjectRE = regexp.MustCompile(`^([a-z]+)(?:\(([A-Za-z0-9][A-Za-z0-9._/-]{0,63})\))?(!)?: (.+)$`)
-	tagRE     = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	subjectRE          = regexp.MustCompile(`^([a-z]+)(?:\(([A-Za-z0-9][A-Za-z0-9._/-]{0,63})\))?(!)?: (.+)$`)
+	tagRE              = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	errBreakingSubject = errors.New("major releases are disabled; remove the ! marker")
 )
 
 // MaxVersionComponent keeps release decisions identical on 32-bit and 64-bit runners.
@@ -33,7 +34,6 @@ var supportedTypes = map[string]struct{}{
 type Subject struct {
 	Type        string
 	Scope       string
-	Breaking    bool
 	Description string
 }
 
@@ -70,7 +70,10 @@ func ParseSubject(raw string) (Subject, error) {
 	}
 	match := subjectRE.FindStringSubmatch(raw)
 	if match == nil {
-		return Subject{}, errors.New("subject must match type(scope)!: description, type!: description, or type: description")
+		return Subject{}, errors.New("subject must match type(scope): description or type: description")
+	}
+	if match[3] != "" {
+		return Subject{}, errBreakingSubject
 	}
 	typ := match[1]
 	if _, ok := supportedTypes[typ]; !ok {
@@ -80,7 +83,22 @@ func ParseSubject(raw string) (Subject, error) {
 	if description == "" {
 		return Subject{}, errors.New("description is required")
 	}
-	return Subject{Type: typ, Scope: match[2], Breaking: match[3] == "!", Description: description}, nil
+	return Subject{Type: typ, Scope: match[2], Description: description}, nil
+}
+
+// ValidateBreakingMarkers checks every message line for breaking headers and footers,
+// including messages whose subjects are exempt from Conventional Commit validation.
+func ValidateBreakingMarkers(message string) error {
+	for line := range strings.SplitSeq(message, "\n") {
+		if _, err := ParseSubject(line); errors.Is(err, errBreakingSubject) {
+			return err
+		}
+		line = strings.ToUpper(strings.TrimSpace(line))
+		if strings.HasPrefix(line, "BREAKING CHANGE:") || strings.HasPrefix(line, "BREAKING-CHANGE:") {
+			return errors.New("major releases are disabled; remove the BREAKING CHANGE footer")
+		}
+	}
+	return nil
 }
 
 func ValidatePRTitle(title string) error {
@@ -98,6 +116,9 @@ func ValidatePRTitle(title string) error {
 }
 
 func ClassifyHistorySubject(raw string) (Classification, error) {
+	if err := ValidateBreakingMarkers(raw); err != nil {
+		return Classification{}, err
+	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" || isMergeSubject(raw) || isReleaseBookkeeping(raw) {
 		return Classification{Ignored: true}, nil
@@ -111,9 +132,9 @@ func ClassifyHistorySubject(raw string) (Classification, error) {
 
 func NextVersion(latestTag string, subjects []string) (NextVersionResult, error) {
 	var latest Version
-	haveLatest := strings.TrimSpace(latestTag) != ""
+	haveLatest := latestTag != ""
 	if haveLatest {
-		parsed, err := ParseTag(latestTag)
+		parsed, err := ParseReleaseTag(latestTag)
 		if err != nil {
 			return NextVersionResult{}, err
 		}
@@ -177,6 +198,21 @@ func ParseTag(raw string) (Version, error) {
 	return Version{Major: major, Minor: minor, Patch: patch}, nil
 }
 
+// ParseReleaseTag accepts only exact v0 tags for the automated release workflow.
+func ParseReleaseTag(raw string) (Version, error) {
+	if strings.TrimSpace(raw) != raw {
+		return Version{}, fmt.Errorf("tag %q must match vX.Y.Z without surrounding whitespace", raw)
+	}
+	version, err := ParseTag(raw)
+	if err != nil {
+		return Version{}, err
+	}
+	if version.Major != 0 {
+		return Version{}, fmt.Errorf("tag %q: major releases are disabled; only v0.Y.Z is allowed", raw)
+	}
+	return version, nil
+}
+
 func FormatTag(version Version) string {
 	return fmt.Sprintf("v%d.%d.%d", version.Major, version.Minor, version.Patch)
 }
@@ -193,9 +229,6 @@ func parseVersionComponent(name, raw string) (int, error) {
 }
 
 func bumpForSubject(subject Subject) Bump {
-	if subject.Breaking {
-		return BumpMinor
-	}
 	switch subject.Type {
 	case "feat":
 		return BumpMinor

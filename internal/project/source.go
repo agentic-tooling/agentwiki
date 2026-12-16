@@ -41,15 +41,15 @@ func (w *Workspace) bindings(id string, manifest Manifest) (map[string]string, e
 	for _, repository := range manifest.Repositories {
 		known[repository.ID] = true
 	}
-	for id, binding := range bindings.Repositories {
-		if !known[id] {
-			return nil, fmt.Errorf("bindings.yaml has an unknown repository ID %q", id)
+	for repositoryID, binding := range bindings.Repositories {
+		if !known[repositoryID] {
+			return nil, fmt.Errorf("bindings.yaml has an unknown repository ID %q", repositoryID)
 		}
 		if strings.TrimSpace(binding) == "" {
-			return nil, fmt.Errorf("bindings.yaml: repository %s has an empty checkout path", id)
+			return nil, fmt.Errorf("bindings.yaml: repository %s has an empty checkout path", repositoryID)
 		}
 		if !filepath.IsAbs(binding) {
-			bindings.Repositories[id] = filepath.Join(local.Name(), binding)
+			bindings.Repositories[repositoryID] = filepath.Join(w.path, localDir, id, binding)
 		}
 	}
 	return bindings.Repositories, nil
@@ -77,11 +77,11 @@ func (w *Workspace) resolveSource(binding string, used []sourceBinding) (sourceB
 	if err != nil {
 		return sourceBinding{}, fmt.Errorf("checkout unavailable: %w", err)
 	}
-	docs, err := canonicalDir(w.root.Name())
+	docs, err := w.root.Stat(".")
 	if err != nil {
 		return sourceBinding{}, err
 	}
-	if os.SameFile(docs.info, checkout.info) || containsDir(docs.path, checkout.path) || containsDir(checkout.path, docs.path) {
+	if os.SameFile(docs, checkout.info) || containsDir(w.path, checkout.path) || containsDir(checkout.path, w.path) {
 		return sourceBinding{}, errors.New("documentation workspace and source checkout must be separate trees")
 	}
 	for _, previous := range used {

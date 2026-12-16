@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -16,7 +15,6 @@ import (
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/render"
 	"github.com/agentic-tooling/agentwiki/internal/secrets"
-	"github.com/agentic-tooling/agentwiki/internal/update"
 	"github.com/agentic-tooling/agentwiki/internal/verify"
 )
 
@@ -25,82 +23,20 @@ const ArchitecturePage = "architecture.md"
 var rangedCitationRE = regexp.MustCompile("`([^`]+):(\\d+)-(\\d+)`")
 
 type HarnessOptions struct {
-	Root    string
-	Config  config.Config
-	DryRun  bool
-	Harness harness.Harness
-	Model   string
-	Timeout time.Duration
+	Root         string
+	Config       config.Config
+	DryRun       bool
+	PagesPattern string
+	Harness      harness.Harness
+	Model        string
+	Timeout      time.Duration
 }
 
 func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, error) {
 	if opts.Harness == nil {
 		return GenerateResult{}, errors.New("harness is required")
 	}
-	cfg := opts.Config
-	if cfg.WikiDir == "" {
-		cfg = config.Default()
-	}
-	baseDir := filepath.Join(opts.Root, filepath.FromSlash(cfg.WikiDir))
-	idx, err := index.Load(baseDir)
-	if err != nil {
-		return GenerateResult{}, err
-	}
-
-	pages := []string{"quickstart.md", "source-map.md", ArchitecturePage}
-	if opts.DryRun {
-		return GenerateResult{Pages: pages}, nil
-	}
-	if _, err := GenerateNone(ctx, GenerateOptions{Root: opts.Root, Config: cfg}); err != nil {
-		return GenerateResult{}, err
-	}
-
-	prompt := ArchitecturePrompt(idx)
-	req := harness.RunRequest{
-		RepoRoot: opts.Root,
-		WorkDir:  baseDir,
-		IndexDir: filepath.Join(baseDir, "index"),
-		Page:     ArchitecturePage,
-		Prompt:   prompt,
-		Model:    opts.Model,
-		Timeout:  harness.DefaultTimeout(opts.Timeout),
-	}
-	result, audit, runErr := runValidatedHarness(ctx, opts.Harness, req, idx)
-	if runErr != nil {
-		if _, err := writeHarnessAudit(baseDir, audit, runErr); err != nil {
-			return GenerateResult{}, err
-		}
-		return GenerateResult{}, runErr
-	}
-	// Ordering/semantics: architecture.md is written ONLY after
-	// validateHarnessMarkdown passes. That validator is a superset of what the
-	// CLI's post-generation `verify` checks (same citation grammar, plus
-	// fail-closed range parsing), so a validated page cannot subsequently be
-	// flagged by verify — the post-`verify` step is redundant defense, not the
-	// gate. On any validation failure the page is not written; only the (redacted)
-	// run record is persisted.
-	dependency, err := buildPageDependency(idx, ArchitecturePage, "harness", architectureGenerator, opts.Harness.Name(), opts.Model, result.EffectiveModel, result.Markdown, architectureInputs, prompt, false)
-	if err != nil {
-		if _, writeErr := writeHarnessAudit(baseDir, audit, err); writeErr != nil {
-			return GenerateResult{}, writeErr
-		}
-		return GenerateResult{}, err
-	}
-	rollback, err := commitPagesAndDependencies(
-		baseDir,
-		map[string]string{ArchitecturePage: result.Markdown},
-		[]update.PageDependency{dependency},
-	)
-	if err != nil {
-		if _, writeErr := writeHarnessAudit(baseDir, audit, err); writeErr != nil {
-			return GenerateResult{}, writeErr
-		}
-		return GenerateResult{}, err
-	}
-	if _, err := writeHarnessAudit(baseDir, audit, nil); err != nil {
-		return GenerateResult{}, rollbackAfter(err, rollback)
-	}
-	return GenerateResult{Pages: pages}, nil
+	return generateWiki(ctx, GenerateOptions{Root: opts.Root, Config: opts.Config, DryRun: opts.DryRun, PagesPattern: opts.PagesPattern}, opts.Harness, opts.Model, opts.Timeout)
 }
 
 func ArchitecturePrompt(idx index.Loaded) string {
@@ -229,6 +165,9 @@ func rejectUnparseableRanges(page, markdown string) error {
 // validator stays a superset (verify's warnings — generated/vendor kind, unknown
 // line count, symbol range mismatch — are intentionally not rejections here).
 func validateCitation(page string, citation verify.Citation, files map[string]index.FileRecord, symbols map[string][]index.SymbolRecord) error {
+	if citation.MismatchedRangeFile != "" {
+		return fmt.Errorf("%s symbol citation and its line range must name the same valid file", page)
+	}
 	record, inIndex := files[citation.File]
 	if secrets.IsSecretLike(citation.File) || (inIndex && (record.Kind == index.FileKindSecretLike || record.SecretLike)) {
 		return fmt.Errorf("%s cites secret-like file %s", page, citation.File)

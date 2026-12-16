@@ -99,6 +99,32 @@ type RepoInfo struct {
 	// reading working-tree files. Lives in repo.json, which is excluded from
 	// index_hash, so populating it does not change the determinism hash.
 	ReadmeSummary string `json:"readme_summary,omitempty"`
+	// GoModule is the module path declared by a root go.mod. Import resolution
+	// needs it to tell a local package from a third-party one whose path
+	// happens to end in the same directory name. Also lives in repo.json, so it
+	// is outside index_hash.
+	GoModule string `json:"go_module,omitempty"`
+}
+
+// Head returns the head commit recorded in git evidence, or an empty string
+// when the evidence is absent or unreadable. The argument is either a decoded
+// value or raw JSON.
+func Head(value any) string {
+	raw, ok := value.(json.RawMessage)
+	if !ok {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return ""
+		}
+		raw = encoded
+	}
+	var evidence struct {
+		Head string `json:"head"`
+	}
+	if err := json.Unmarshal(raw, &evidence); err != nil {
+		return ""
+	}
+	return evidence.Head
 }
 
 type State struct {

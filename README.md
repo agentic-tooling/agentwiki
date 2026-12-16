@@ -13,8 +13,10 @@ agentwiki agents install --target codex
 agentwiki verify --strict
 ```
 
-`generate` scans automatically, writes deterministic `quickstart.md` and
-`source-map.md`, and asks the configured harness for `architecture.md`.
+`generate` scans automatically, writes deterministic `index.md`,
+`quickstart.md`, `source-map.md`, and a `modules/<slug>.md` page per qualifying
+directory. A configured harness writes `architecture.md` and an overview for
+each module.
 `agents install` adds repository instructions so future agent sessions start
 from the wiki and index before broad source exploration.
 

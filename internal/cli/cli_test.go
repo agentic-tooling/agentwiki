@@ -1053,7 +1053,7 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
 		t.Fatalf("decode invalid-baseline plan: %v\n%s", err, stdout.String())
 	}
-	if len(plan.Pages) != 2 || plan.Pages[0].Reasons[0].Code != "invalid_successful_state" {
+	if len(plan.Pages) != 3 || plan.Pages[0].Reasons[0].Code != "invalid_successful_state" {
 		t.Fatalf("invalid-baseline pages = %#v, want conservative recovery", plan.Pages)
 	}
 	if err := os.WriteFile(statePath, goodState, 0o644); err != nil {
@@ -1073,8 +1073,8 @@ func TestUpdatePlanIsReadOnlyAndReportsAffectedPages(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
 		t.Fatalf("decode fallback plan: %v\n%s", err, stdout.String())
 	}
-	if len(plan.Pages) != 2 {
-		t.Fatalf("fallback pages = %#v, want both existing deterministic pages", plan.Pages)
+	if len(plan.Pages) != 3 {
+		t.Fatalf("fallback pages = %#v, want every existing deterministic page", plan.Pages)
 	}
 	for _, page := range plan.Pages {
 		if len(page.Reasons) != 1 || page.Reasons[0].Code != "invalid_dependency_metadata" {
@@ -1209,7 +1209,7 @@ func TestCurrentPageOutputsRejectsSymlink(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(baseDir, "wiki", "quickstart.md")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if _, err := currentPageOutputs(baseDir, []update.PageDependency{{Page: "quickstart.md"}}); err == nil || !strings.Contains(err.Error(), "real regular file") {
+	if _, _, err := currentPageOutputs(baseDir, []update.PageDependency{{Page: "quickstart.md"}}); err == nil || !strings.Contains(err.Error(), "real regular file") {
 		t.Fatalf("currentPageOutputs error = %v, want symlink refusal", err)
 	}
 }

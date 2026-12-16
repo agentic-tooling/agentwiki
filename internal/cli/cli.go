@@ -28,7 +28,7 @@ import (
 
 const usage = `agentwiki init      [--wiki-dir DIR] [--harness NAME] [--model MODEL] [--timeout DURATION] [--no-agent-files] [--force]
 agentwiki scan      [--json] [--changed-only] [--language LANG]
-agentwiki generate  [--harness claude|codex|opencode|none] [--model MODEL] [--timeout DURATION] [--dry-run] [--no-scan]
+agentwiki generate  [--harness claude|codex|opencode|none] [--model MODEL] [--timeout DURATION] [--dry-run] [--no-scan] [--pages GLOB] [--no-prose] [--json]
 agentwiki verify    [--strict] [--json]
 agentwiki agents install [--target claude|codex|opencode|all] [--scope project] [--force]
 agentwiki update [--plan] [--json] [--timeout DURATION]
@@ -136,13 +136,14 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	planOptions := update.PlanOptions{
 		Previous:          previous,
 		Current:           current,
-		CurrentGenerators: wiki.GeneratorVersions(),
+		CurrentGenerators: wiki.GeneratorVersions([]index.Snapshot{previous.Snapshot(), current}, cfg),
 		CurrentHarness:    cfg.Harness,
 		CurrentModel:      cfg.Model,
+		ModuleOptions:     wiki.ModuleOptions(cfg),
 	}
 	if dependencyErr == nil {
 		planOptions.Dependencies = dependencies.Pages
-		planOptions.CurrentPageOutputs, err = currentPageOutputs(baseDir, dependencies.Pages)
+		planOptions.CurrentPageOutputs, planOptions.ArchitectureModuleLinks, err = currentPageOutputs(baseDir, dependencies.Pages)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: read current page outputs: %v\n", commandName, err)
 			return 1
@@ -201,12 +202,13 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		selectedHarnessName = "none"
 	}
 	var selectedHarness harness.Harness
-	if planHasPage(updatePlan, wiki.ArchitecturePage) {
+	harnessPages := plannedHarnessPages(updatePlan)
+	if len(harnessPages) > 0 {
 		if selectedHarnessName == "none" {
 			fmt.Fprintln(stderr, "update: architecture.md is affected but no harness is configured")
 			return 1
 		}
-		if err := validateUpdateModel(dependencies, dependencyErr == nil, cfg.Model); err != nil {
+		if err := validateUpdateModel(dependencies, harnessPages, cfg.Model); err != nil {
 			fmt.Fprintf(stderr, "update: %v\n", err)
 			return 1
 		}
@@ -241,11 +243,15 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintf(stdout, "update: wrote %s\n", strings.Join(result.ChangedPages, ", "))
 	}
 	fmt.Fprintf(stdout, "update: verified %d pages with %d warnings\n", result.Verification.Pages, len(result.Verification.Warnings))
+	for _, item := range result.ProseDiscarded {
+		fmt.Fprintf(stderr, "update: discarded prose for %s: %s\n", item.Page, item.Reason)
+	}
 	return 0
 }
 
-func currentPageOutputs(baseDir string, dependencies []update.PageDependency) (map[string]string, error) {
+func currentPageOutputs(baseDir string, dependencies []update.PageDependency) (map[string]string, []string, error) {
 	outputs := make(map[string]string, len(dependencies))
+	var architectureLinks []string
 	for _, dependency := range dependencies {
 		pagePath := filepath.Join(baseDir, "wiki", filepath.FromSlash(dependency.Page))
 		info, err := os.Lstat(pagePath)
@@ -253,18 +259,21 @@ func currentPageOutputs(baseDir string, dependencies []update.PageDependency) (m
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("page %s is not a real regular file", dependency.Page)
+			return nil, nil, fmt.Errorf("page %s is not a real regular file", dependency.Page)
 		}
 		content, err := os.ReadFile(pagePath)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		outputs[dependency.Page] = update.HashBytes(content)
+		if dependency.Page == wiki.ArchitecturePage {
+			architectureLinks = verify.ModuleLinkTargets(dependency.Page, content)
+		}
 	}
-	return outputs, nil
+	return outputs, architectureLinks, nil
 }
 
 func applySuccessfulStateFallback(baseDir string, dependencies update.DependencyState, outputs map[string]string, options *update.PlanOptions) error {
@@ -291,21 +300,19 @@ func applySuccessfulStateFallback(baseDir string, dependencies update.Dependency
 	if err != nil {
 		return err
 	}
-	if len(pages) == 0 {
-		return fmt.Errorf("%s and no generated pages are available for recovery", reason)
-	}
 	options.FallbackPages = pages
 	options.FallbackReason = reason
 	return nil
 }
 
-func planHasPage(plan update.Plan, page string) bool {
+func plannedHarnessPages(plan update.Plan) map[string]bool {
+	pages := make(map[string]bool)
 	for _, planned := range plan.Pages {
-		if planned.Page == page {
-			return true
+		if planned.Page == wiki.ArchitecturePage || planned.RegenerateProse {
+			pages[planned.Page] = true
 		}
 	}
-	return false
+	return pages
 }
 
 func writeJSON(output io.Writer, value any) error {
@@ -516,6 +523,9 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	timeoutValue := fs.String("timeout", "", "per-harness invocation timeout, e.g. 2m30s")
 	dryRun := fs.Bool("dry-run", false, "print planned writes without writing")
 	noScan := fs.Bool("no-scan", false, "skip scan before generation")
+	pagesPattern := fs.String("pages", "", "generate only wiki paths matching the glob")
+	noProse := fs.Bool("no-prose", false, "write deterministic content without the harness")
+	jsonOut := fs.Bool("json", false, "print machine-readable generation results")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -541,6 +551,10 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	if modelSet {
 		selectedModel = *model
 	}
+	if *noProse {
+		selectedHarness = "none"
+		selectedModel = ""
+	}
 	timeoutSet := flagWasSet(fs, "timeout")
 	resolvedTimeout, err := resolveTimeout(*timeoutValue, timeoutSet, cfg.HarnessTimeout)
 	if err != nil {
@@ -560,16 +574,28 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	var result wiki.GenerateResult
 	switch selectedHarness {
 	case "none":
-		result, err = wiki.GenerateNone(ctx, wiki.GenerateOptions{Root: root, Config: cfg, DryRun: *dryRun})
+		result, err = wiki.GenerateNone(ctx, wiki.GenerateOptions{Root: root, Config: cfg, DryRun: *dryRun, PagesPattern: *pagesPattern})
 	case "claude", "codex", "opencode":
 		selected := generationHarness(selectedHarness)
-		if !*dryRun {
+		harnessOpts := wiki.HarnessOptions{Root: root, Config: cfg, DryRun: *dryRun, Harness: selected, Model: selectedModel, Timeout: resolvedTimeout, PagesPattern: *pagesPattern}
+		needsHarness := true
+		if !*dryRun && *pagesPattern != "" {
+			preview := harnessOpts
+			preview.DryRun = true
+			planned, planErr := wiki.GenerateHarness(ctx, preview)
+			if planErr != nil {
+				fmt.Fprintf(stderr, "generate: %v\n", planErr)
+				return 1
+			}
+			needsHarness = wiki.HasProsePages(planned.Pages)
+		}
+		if !*dryRun && needsHarness {
 			if _, err := selected.Detect(ctx); err != nil {
 				fmt.Fprintf(stderr, "generate: %s not available: %v\n", selectedHarness, err)
 				return 1
 			}
 		}
-		result, err = wiki.GenerateHarness(ctx, wiki.HarnessOptions{Root: root, Config: cfg, DryRun: *dryRun, Harness: selected, Model: selectedModel, Timeout: resolvedTimeout})
+		result, err = wiki.GenerateHarness(ctx, harnessOpts)
 	default:
 		fmt.Fprintf(stderr, "generate: harness %q is not implemented yet\n", selectedHarness)
 		return 2
@@ -578,22 +604,30 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "generate: %v\n", err)
 		return 1
 	}
-	if selectedHarness != "none" && !*dryRun {
-		report, err := verify.Run(verify.Options{Root: root, Config: cfg})
-		if err != nil {
-			fmt.Fprintf(stderr, "generate: verify: %v\n", err)
+	if *jsonOut {
+		output := struct {
+			wiki.GenerateResult
+			PagesPlanned []string `json:"pages_planned,omitempty"`
+		}{GenerateResult: result}
+		if *dryRun {
+			output.PagesPlanned = result.Pages
+			output.Pages = []string{}
+		}
+		if err := writeJSON(stdout, output); err != nil {
+			fmt.Fprintf(stderr, "generate: encode JSON: %v\n", err)
 			return 1
 		}
-		if len(report.Errors) > 0 {
-			fmt.Fprintf(stderr, "generate: verify after harness generation: %d errors\n", len(report.Errors))
-			return 1
-		}
-	}
-	if *dryRun {
+	} else if *dryRun {
 		fmt.Fprintf(stdout, "generate: would write %s\n", strings.Join(result.Pages, ", "))
-		return 0
+	} else {
+		fmt.Fprintf(stdout, "generate: wrote %s\n", strings.Join(result.Pages, ", "))
+		for _, item := range result.ProseDiscarded {
+			fmt.Fprintf(stderr, "generate: discarded prose for %s: %s\n", item.Page, item.Reason)
+		}
 	}
-	fmt.Fprintf(stdout, "generate: wrote %s\n", strings.Join(result.Pages, ", "))
+	if len(result.ProseDiscarded) > 0 {
+		return 2
+	}
 	return 0
 }
 
@@ -736,16 +770,20 @@ func validateModelForHarness(harnessName, model string) error {
 	return nil
 }
 
-func validateUpdateModel(dependencies update.DependencyState, valid bool, currentModel string) error {
-	if !valid {
+func validateUpdateModel(dependencies update.DependencyState, pages map[string]bool, currentModel string) error {
+	if currentModel != "" {
 		return nil
 	}
 	for _, dependency := range dependencies.Pages {
-		if dependency.Page != wiki.ArchitecturePage || dependency.Kind != "harness" {
+		if !pages[dependency.Page] {
 			continue
 		}
-		if dependency.Model != "" && currentModel == "" {
-			return fmt.Errorf("%s was generated with one-run model %q, but no persistent model is configured; add model: %q to config.yaml before running update", wiki.ArchitecturePage, dependency.Model, dependency.Model)
+		previousModel := dependency.Model
+		if dependency.Prose != nil {
+			previousModel = dependency.Prose.Model
+		}
+		if previousModel != "" {
+			return fmt.Errorf("%s was generated with one-run model %q, but no persistent model is configured; add model: %q to config.yaml before running update", dependency.Page, previousModel, previousModel)
 		}
 	}
 	return nil

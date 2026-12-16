@@ -32,11 +32,12 @@ type fileSnapshot struct {
 	modTime time.Time
 }
 
-func commitPagesAndDependencies(baseDir string, pages map[string]string, dependencies []update.PageDependency) (func() error, error) {
+func commitPagesAndDependencies(baseDir string, pages map[string]string, dependencies []update.PageDependency, removals []string) (func() error, error) {
 	state, err := update.PrepareMergedDependencies(baseDir, dependencies)
 	if err != nil {
 		return nil, err
 	}
+	state = update.RemovePages(state, removals)
 
 	names := make([]string, 0, len(pages))
 	for name := range pages {
@@ -46,6 +47,13 @@ func commitPagesAndDependencies(baseDir string, pages map[string]string, depende
 
 	snapshots := make([]fileSnapshot, 0, len(names)+1)
 	for _, name := range names {
+		snapshot, err := snapshotFile(filepath.Join(baseDir, "wiki", filepath.FromSlash(name)))
+		if err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, snapshot)
+	}
+	for _, name := range removals {
 		snapshot, err := snapshotFile(filepath.Join(baseDir, "wiki", filepath.FromSlash(name)))
 		if err != nil {
 			return nil, err
@@ -63,6 +71,9 @@ func commitPagesAndDependencies(baseDir string, pages map[string]string, depende
 		if err := writeWikiPage(filepath.Join(baseDir, "wiki"), name, pages[name]); err != nil {
 			return nil, rollbackAfter(err, rollback)
 		}
+	}
+	if err := removeWikiPages(filepath.Join(baseDir, "wiki"), removals); err != nil {
+		return nil, rollbackAfter(err, rollback)
 	}
 	if err := update.WriteDependencies(baseDir, state); err != nil {
 		return nil, rollbackAfter(err, rollback)
@@ -119,7 +130,7 @@ func rollbackAfter(cause error, rollback func() error) error {
 	return cause
 }
 
-func commitStagedUpdate(baseDir, stageDir string, candidates []PageCandidate, changedPages []string, dependencies update.DependencyState) (func() error, error) {
+func commitStagedUpdate(baseDir, stageDir string, candidates []PageCandidate, changedPages, removals []string, dependencies update.DependencyState) (func() error, error) {
 	stagedFiles := make(map[string][]byte, len(stagedIndexFiles))
 	targets := make([]string, 0, len(stagedIndexFiles)+len(changedPages)+2)
 	for _, name := range stagedIndexFiles {
@@ -133,6 +144,9 @@ func commitStagedUpdate(baseDir, stageDir string, candidates []PageCandidate, ch
 	changed := make(map[string]struct{}, len(changedPages))
 	for _, page := range changedPages {
 		changed[page] = struct{}{}
+		targets = append(targets, filepath.Join(baseDir, "wiki", filepath.FromSlash(page)))
+	}
+	for _, page := range removals {
 		targets = append(targets, filepath.Join(baseDir, "wiki", filepath.FromSlash(page)))
 	}
 	targets = append(targets,
@@ -161,10 +175,28 @@ func commitStagedUpdate(baseDir, stageDir string, candidates []PageCandidate, ch
 			return nil, rollbackAfter(err, rollback)
 		}
 	}
+	if err := removeWikiPages(filepath.Join(baseDir, "wiki"), removals); err != nil {
+		return nil, rollbackAfter(err, rollback)
+	}
 	if err := update.WriteDependencies(baseDir, dependencies); err != nil {
 		return nil, rollbackAfter(err, rollback)
 	}
 	return rollback, nil
+}
+
+// removeWikiPages deletes pages the current module selection no longer
+// produces. Callers snapshot them first, so a later failure restores them.
+func removeWikiPages(wikiDir string, pages []string) error {
+	for _, page := range pages {
+		file, err := safeWikiPath(wikiDir, page)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeFileAtomic(file string, content []byte, defaultMode os.FileMode) error {

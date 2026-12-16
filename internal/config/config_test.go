@@ -191,3 +191,85 @@ func TestConfigStringsRoundTripYAMLSensitiveValues(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadModulesBlockAndLegacyDefaults(t *testing.T) {
+	dir := t.TempDir()
+	configured := filepath.Join(dir, "configured.yaml")
+	content := strings.Join([]string{
+		`wiki_dir: ".agentwiki"`,
+		`harness: "none"`,
+		`harness_concurrency: 3`,
+		`modules:`,
+		`  min_symbols: 9`,
+		`  max_depth: 1`,
+		`  max_pages: 7`,
+		`  include_unexported: true`,
+		`  max_prompt_bytes: 12000`,
+		`exclude:`,
+		`  - ".git/**"`,
+		``,
+	}, "\n")
+	if err := os.WriteFile(configured, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Modules{MinSymbols: 9, MaxDepth: 1, MaxPages: 7, IncludeUnexported: true, MaxPromptBytes: 12_000}
+	if cfg.Modules != want {
+		t.Fatalf("Modules = %#v, want %#v", cfg.Modules, want)
+	}
+	if cfg.HarnessConcurrency != 3 {
+		t.Fatalf("HarnessConcurrency = %d, want 3", cfg.HarnessConcurrency)
+	}
+	if !reflect.DeepEqual(cfg.Exclude, []string{".git/**"}) {
+		t.Fatalf("Exclude = %#v, want the list after the modules block", cfg.Exclude)
+	}
+
+	legacy := filepath.Join(dir, "legacy.yaml")
+	if err := os.WriteFile(legacy, []byte("wiki_dir: \".agentwiki\"\nharness: \"none\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Modules != Default().Modules {
+		t.Fatalf("Modules = %#v, want defaults for a config without the keys", cfg.Modules)
+	}
+}
+
+// An explicit 0 asks for something the selector cannot do, so it is an error
+// rather than a silent fall back to the default.
+func TestLoadRejectsZeroModuleThresholds(t *testing.T) {
+	for _, key := range []string{"min_symbols", "max_depth", "max_pages", "max_prompt_bytes"} {
+		t.Run(key, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "wiki_dir: \".agentwiki\"\nharness: \"none\"\nmodules:\n  " + key + ": 0\n"
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), "modules."+key+": must be greater than 0") {
+				t.Fatalf("Load() err = %v, want a modules.%s rejection", err, key)
+			}
+		})
+	}
+}
+
+func TestWrittenConfigRoundTripsModules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := Default()
+	cfg.Modules.IncludeUnexported = true
+	if err := Write(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Modules != cfg.Modules {
+		t.Fatalf("round-tripped Modules = %#v, want %#v", loaded.Modules, cfg.Modules)
+	}
+}

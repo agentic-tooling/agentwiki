@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/agentic-tooling/agentwiki/internal/modules"
 )
 
 const (
@@ -32,6 +34,15 @@ type SymbolDependency struct {
 	Name string `json:"name"`
 }
 
+type ModuleProse struct {
+	InputHash      string `json:"input_hash"`
+	Harness        string `json:"harness"`
+	Model          string `json:"model,omitempty"`
+	EffectiveModel string `json:"effective_model,omitempty"`
+	Markdown       string `json:"markdown,omitempty"`
+	Discarded      string `json:"discarded,omitempty"`
+}
+
 type PageDependency struct {
 	Page           string               `json:"page"`
 	Kind           string               `json:"kind"`
@@ -45,6 +56,8 @@ type PageDependency struct {
 	Files          []string             `json:"files,omitempty"`
 	Symbols        []SymbolDependency   `json:"symbols,omitempty"`
 	Citations      []CitationDependency `json:"citations,omitempty"`
+	ModuleOptions  *modules.Options     `json:"module_options,omitempty"`
+	Prose          *ModuleProse         `json:"prose,omitempty"`
 	InputHash      string               `json:"input_hash"`
 	OutputHash     string               `json:"output_hash"`
 }
@@ -99,7 +112,7 @@ func MergeDependencyState(state DependencyState, pages []PageDependency) (Depend
 	for _, page := range pages {
 		byPage[page.Page] = page
 	}
-	state.Pages = state.Pages[:0]
+	state.Pages = make([]PageDependency, 0, len(byPage))
 	for _, page := range byPage {
 		state.Pages = append(state.Pages, page)
 	}
@@ -107,6 +120,26 @@ func MergeDependencyState(state DependencyState, pages []PageDependency) (Depend
 		return DependencyState{}, err
 	}
 	return state, nil
+}
+
+// RemovePages returns a copy of state without the named pages.
+func RemovePages(state DependencyState, pages []string) DependencyState {
+	if len(pages) == 0 {
+		return state
+	}
+	drop := make(map[string]struct{}, len(pages))
+	for _, page := range pages {
+		drop[page] = struct{}{}
+	}
+	kept := make([]PageDependency, 0, len(state.Pages))
+	for _, page := range state.Pages {
+		if _, ok := drop[page.Page]; ok {
+			continue
+		}
+		kept = append(kept, page)
+	}
+	state.Pages = kept
+	return state
 }
 
 func WriteDependencies(baseDir string, state DependencyState) error {
@@ -188,6 +221,10 @@ func canonicalizeDependencies(state *DependencyState) error {
 		seen[page.Page] = struct{}{}
 		if page.Kind == "" || page.Generator == "" || page.IndexHash == "" || page.InputHash == "" || page.OutputHash == "" {
 			return fmt.Errorf("page dependency %s is missing required metadata", page.Page)
+		}
+		if page.Prose != nil && (page.Kind != KindModule || page.Prose.InputHash == "" || page.Prose.Harness == "" ||
+			(page.Prose.Markdown == "") == (page.Prose.Discarded == "")) {
+			return fmt.Errorf("page dependency %s has invalid module prose metadata", page.Page)
 		}
 		page.IndexInputs = sortedUnique(page.IndexInputs)
 		page.Files = sortedUnique(page.Files)

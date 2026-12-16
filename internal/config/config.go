@@ -18,18 +18,36 @@ const (
 	LegacyWikiDir         = ".personalwiki"
 	DefaultHarnessTimeout = 5 * time.Minute
 	MaxHarnessTimeout     = time.Hour
+
+	defaultModuleMinSymbols   = 5
+	defaultModuleMaxDepth     = 3
+	defaultModuleMaxPages     = 40
+	DefaultModulePromptBytes  = 60_000
+	DefaultHarnessConcurrency = 1
 )
+
+// Modules holds the module-page thresholds. Zero values mean "not configured",
+// so a config file written before these keys existed keeps the defaults.
+type Modules struct {
+	MinSymbols        int
+	MaxDepth          int
+	MaxPages          int
+	IncludeUnexported bool
+	MaxPromptBytes    int
+}
 
 // Config is the project-level AgentWiki configuration.
 type Config struct {
-	WikiDir        string
-	Harness        string
-	Model          string
-	HarnessTimeout time.Duration
-	NoAgentFiles   bool
-	MaxFileBytes   int64
-	Include        []string
-	Exclude        []string
+	WikiDir            string
+	Harness            string
+	Model              string
+	HarnessTimeout     time.Duration
+	HarnessConcurrency int
+	NoAgentFiles       bool
+	MaxFileBytes       int64
+	Include            []string
+	Exclude            []string
+	Modules            Modules
 }
 
 // InitOptions controls config initialization.
@@ -40,14 +58,20 @@ type InitOptions struct {
 // Default returns the v0 default configuration.
 func Default() Config {
 	return Config{
-		WikiDir:        DefaultWikiDir,
-		Harness:        "none",
-		HarnessTimeout: DefaultHarnessTimeout,
-		NoAgentFiles:   false,
-		MaxFileBytes:   defaultMaxFileBytes,
-		Include:        []string{"**/*"},
-		Exclude:        []string{".git/**", DefaultWikiDir + "/**", LegacyWikiDir + "/**"},
+		WikiDir:            DefaultWikiDir,
+		Harness:            "none",
+		HarnessTimeout:     DefaultHarnessTimeout,
+		HarnessConcurrency: DefaultHarnessConcurrency,
+		NoAgentFiles:       false,
+		MaxFileBytes:       defaultMaxFileBytes,
+		Include:            []string{"**/*"},
+		Exclude:            []string{".git/**", DefaultWikiDir + "/**", LegacyWikiDir + "/**"},
+		Modules:            defaultModules(),
 	}
+}
+
+func defaultModules() Modules {
+	return Modules{MinSymbols: defaultModuleMinSymbols, MaxDepth: defaultModuleMaxDepth, MaxPages: defaultModuleMaxPages, MaxPromptBytes: DefaultModulePromptBytes}
 }
 
 // Init creates the wiki directory structure and config file.
@@ -100,10 +124,22 @@ func Write(path string, cfg Config) error {
 		timeout = DefaultHarnessTimeout
 	}
 	fmt.Fprintf(w, "harness_timeout: %s\n", quoteYAMLString(timeout.String()))
+	concurrency := cfg.HarnessConcurrency
+	if concurrency == 0 {
+		concurrency = DefaultHarnessConcurrency
+	}
+	fmt.Fprintf(w, "harness_concurrency: %d\n", concurrency)
 	fmt.Fprintf(w, "no_agent_files: %t\n", cfg.NoAgentFiles)
 	fmt.Fprintf(w, "max_file_bytes: %d\n", cfg.MaxFileBytes)
 	writeList(w, "include", cfg.Include)
 	writeList(w, "exclude", cfg.Exclude)
+	modules := cfg.ResolvedModules()
+	fmt.Fprintf(w, "modules:\n")
+	fmt.Fprintf(w, "  min_symbols: %d\n", modules.MinSymbols)
+	fmt.Fprintf(w, "  max_depth: %d\n", modules.MaxDepth)
+	fmt.Fprintf(w, "  max_pages: %d\n", modules.MaxPages)
+	fmt.Fprintf(w, "  include_unexported: %t\n", modules.IncludeUnexported)
+	fmt.Fprintf(w, "  max_prompt_bytes: %d\n", modules.MaxPromptBytes)
 	return w.Flush()
 }
 
@@ -127,12 +163,23 @@ func Load(path string) (Config, error) {
 
 	cfg := Default()
 	var list *[]string
+	inModules := false
 	scanner := bufio.NewScanner(strings.NewReader(string(content)))
 	for scanner.Scan() {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
+		}
+		indented := line != trimmed
+		if inModules && indented && !strings.HasPrefix(trimmed, "- ") {
+			if err := parseModuleKey(&cfg.Modules, trimmed); err != nil {
+				return Config{}, err
+			}
+			continue
+		}
+		if !indented {
+			inModules = false
 		}
 		if strings.HasPrefix(trimmed, "- ") {
 			if list == nil {
@@ -180,6 +227,12 @@ func Load(path string) (Config, error) {
 				return Config{}, fmt.Errorf("harness_timeout: %w", err)
 			}
 			cfg.HarnessTimeout = parsed
+		case "harness_concurrency":
+			parsed, err := positiveInt(value)
+			if err != nil {
+				return Config{}, fmt.Errorf("harness_concurrency: %w", err)
+			}
+			cfg.HarnessConcurrency = parsed
 		case "no_agent_files":
 			parsed, err := strconv.ParseBool(value)
 			if err != nil {
@@ -198,6 +251,11 @@ func Load(path string) (Config, error) {
 		case "exclude":
 			cfg.Exclude = nil
 			list = &cfg.Exclude
+		case "modules":
+			if value != "" {
+				return Config{}, fmt.Errorf("modules: expected a nested block, got %q", value)
+			}
+			inModules = true
 		default:
 			return Config{}, fmt.Errorf("unknown config key %q", key)
 		}
@@ -206,6 +264,71 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+// parseModuleKey fills one key of the nested modules block.
+func parseModuleKey(modules *Modules, trimmed string) error {
+	key, value, ok := strings.Cut(trimmed, ":")
+	if !ok {
+		return fmt.Errorf("invalid modules config line: %q", trimmed)
+	}
+	value = strings.TrimSpace(value)
+	switch key {
+	case "min_symbols", "max_depth", "max_pages", "max_prompt_bytes":
+		parsed, err := positiveInt(value)
+		if err != nil {
+			return fmt.Errorf("modules.%s: %w", key, err)
+		}
+		switch key {
+		case "min_symbols":
+			modules.MinSymbols = parsed
+		case "max_depth":
+			modules.MaxDepth = parsed
+		case "max_pages":
+			modules.MaxPages = parsed
+		case "max_prompt_bytes":
+			modules.MaxPromptBytes = parsed
+		}
+	case "include_unexported":
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("modules.include_unexported: %w", err)
+		}
+		modules.IncludeUnexported = parsed
+	default:
+		return fmt.Errorf("unknown modules config key %q", key)
+	}
+	return nil
+}
+
+// ResolvedModules applies defaults to settings omitted by Go callers.
+func (cfg Config) ResolvedModules() Modules {
+	resolved := cfg.Modules
+	defaults := defaultModules()
+	if resolved.MinSymbols == 0 {
+		resolved.MinSymbols = defaults.MinSymbols
+	}
+	if resolved.MaxDepth == 0 {
+		resolved.MaxDepth = defaults.MaxDepth
+	}
+	if resolved.MaxPages == 0 {
+		resolved.MaxPages = defaults.MaxPages
+	}
+	if resolved.MaxPromptBytes == 0 {
+		resolved.MaxPromptBytes = defaults.MaxPromptBytes
+	}
+	return resolved
+}
+
+func positiveInt(value string) (int, error) {
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, err
+	}
+	if parsed <= 0 {
+		return 0, errors.New("must be greater than 0; omit the key to use the default")
+	}
+	return parsed, nil
 }
 
 func ParseHarnessTimeout(value string) (time.Duration, error) {

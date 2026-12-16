@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing strict annotated release tag to backfill, for example v0.0.1"
+        description: "Existing annotated v0.Y.Z release tag to backfill, for example v0.0.1"
         required: true
       publish_github_release:
         description: "Create the GitHub Release if it does not already exist"
@@ -27,6 +27,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  V0_TAG_PATTERN: '^v0\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+
 jobs:
   resolve:
     runs-on: ubuntu-24.04
@@ -42,8 +45,28 @@ jobs:
       publish_github_release: ${{ steps.resolve.outputs.publish_github_release }}
       publish_container: ${{ steps.resolve.outputs.publish_container }}
     steps:
+      - name: Validate selected tag before checkout
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            tag="$DISPATCH_TAG"
+          elif [[ "$REF_TYPE" == tag ]]; then
+            tag="$REF_NAME"
+          else
+            exit 0
+          fi
+          if [[ ! "$tag" =~ $V0_TAG_PATTERN ]]; then
+            echo "Only strict v0.Y.Z release tags are allowed" >&2
+            exit 1
+          fi
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && 'refs/heads/main' || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
@@ -72,47 +95,90 @@ jobs:
             publish_github_release="$DISPATCH_PUBLISH_GITHUB_RELEASE"
             publish_container="$DISPATCH_PUBLISH_CONTAINER"
             go run ./scripts/release-policy validate-tag "$tag"
-            if ! git cat-file -e "$tag^{tag}"; then
+            if ! git cat-file -e "refs/tags/$tag^{tag}"; then
               echo "workflow_dispatch tag $tag must be an annotated tag" >&2
               exit 1
             fi
-            revision="$(git rev-parse "$tag^{}")"
-            source_ref="$tag"
+            revision="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
+            source_ref="$revision"
           elif [ "$REF_TYPE" = "tag" ]; then
             tag="$REF_NAME"
             go run ./scripts/release-policy validate-tag "$tag"
-            if ! git cat-file -e "$tag^{tag}"; then
+            if ! git cat-file -e "refs/tags/$tag^{tag}"; then
               echo "pushed release tag $tag must be an annotated tag" >&2
               exit 1
             fi
-            revision="$(git rev-parse "$tag^{}")"
+            revision="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
             event_revision="$(git rev-parse "$EVENT_SHA^{}")"
             if [ "$event_revision" != "$revision" ]; then
               echo "tag event revision $event_revision does not match $tag target $revision" >&2
               exit 1
             fi
-            source_ref="$tag"
+            source_ref="$revision"
           else
             revision="$(git rev-parse HEAD)"
             source_ref="$revision"
-            latest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | while IFS= read -r candidate; do if go run ./scripts/release-policy validate-tag "$candidate" >/dev/null 2>&1; then printf '%s\n' "$candidate"; break; fi; done)"
+            strict_tag_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+            candidates="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname)"
+            latest=""
+            while IFS= read -r candidate; do
+              if [[ ! "$candidate" =~ $strict_tag_pattern ]]; then
+                continue
+              fi
+              if [[ ! "$candidate" =~ $V0_TAG_PATTERN ]]; then
+                echo "Historical tag $candidate is outside the supported v0.Y.Z release range" >&2
+                exit 1
+              fi
+              if [ -z "$latest" ]; then
+                latest="$candidate"
+              fi
+            done <<< "$candidates"
             if [ -z "$latest" ]; then
+              git log -z --format='%H%x00%P%x00%s%x00%B' HEAD -- | go run ./scripts/release-policy validate-breaking-markers
               tag="v0.0.1"
             else
-              result="$(git log --format=%s --no-merges "$latest..HEAD" | go run ./scripts/release-policy next-version --latest "$latest")"
-              if [ "$result" = "no release" ]; then
-                release_needed=false
-                tag=""
-              else
-                tag="${result#release }"
-                go run ./scripts/release-policy validate-tag "$tag"
-              fi
+              range="refs/tags/$latest..HEAD"
+              result="$(git log -z --format='%H%x00%P%x00%s%x00%B' "$range" -- | go run ./scripts/release-policy next-version --latest "$latest" --git-log)"
+              case "$result" in
+                "no release") release_needed=false; tag="" ;;
+                "release "*) tag="${result#release }" ;;
+                *) echo "Unexpected release policy output" >&2; exit 1 ;;
+              esac
             fi
             if [ "$release_needed" = "true" ]; then
               create_tag=true
             fi
           fi
           if [ "$release_needed" = "true" ]; then
+            if [[ ! "$tag" =~ $V0_TAG_PATTERN ]]; then
+              echo "Only strict v0.Y.Z release tags are allowed" >&2
+              exit 1
+            fi
+            go run ./scripts/release-policy validate-tag "$tag"
+            if [ "$create_tag" = "false" ]; then
+              range="$revision"
+              IFS=. read -r _ tag_minor tag_patch <<< "$tag"
+              previous_tags="$(git tag --list 'v0.*.*' --merged "$revision" --sort=-v:refname)"
+              while IFS= read -r candidate; do
+                if [[ ! "$candidate" =~ $V0_TAG_PATTERN ]]; then
+                  continue
+                fi
+                IFS=. read -r _ candidate_minor candidate_patch <<< "$candidate"
+                if (( candidate_minor > tag_minor || (candidate_minor == tag_minor && candidate_patch >= tag_patch) )); then
+                  continue
+                fi
+                if ! git cat-file -e "refs/tags/$candidate^{tag}"; then
+                  continue
+                fi
+                previous_revision="$(git rev-parse --verify "refs/tags/$candidate^{commit}")"
+                if [ "$previous_revision" = "$revision" ]; then
+                  continue
+                fi
+                range="$previous_revision..$revision"
+                break
+              done <<< "$previous_tags"
+              git log -z --format='%H%x00%P%x00%s%x00%B' "$range" -- | go run ./scripts/release-policy validate-breaking-markers
+            fi
             build_time="$(git show -s --format=%cI "$revision")"
           else
             build_time=""
@@ -173,6 +239,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ $V0_TAG_PATTERN ]]; then
+            echo "Only strict v0.Y.Z release tags are allowed" >&2
+            exit 1
+          fi
           release_remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git fetch --force --tags "$release_remote" '+refs/tags/*:refs/tags/*'
           if git ls-remote --exit-code --tags "$release_remote" "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
@@ -256,6 +326,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ $V0_TAG_PATTERN ]]; then
+            echo "Only strict v0.Y.Z release tags are allowed" >&2
+            exit 1
+          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "GitHub Release $RELEASE_TAG already exists; refusing to overwrite" >&2
             exit 1
@@ -272,6 +346,15 @@ jobs:
     env:
       IMAGE: ghcr.io/agentic-tooling/agentwiki
     steps:
+      - name: Validate container release tag
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ $V0_TAG_PATTERN ]]; then
+            echo "Only strict v0.Y.Z release tags are allowed" >&2
+            exit 1
+          fi
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.resolve.outputs.source_ref }}
