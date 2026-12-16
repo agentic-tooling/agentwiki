@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,7 +94,7 @@ func (w *Workspace) GenerateReview(ctx context.Context, id string, options Revie
 	if err := ctx.Err(); err != nil {
 		return ReviewResult{}, err
 	}
-	path, err := w.stageReview(id, bundle, run)
+	path, err := w.stageReview(id, options.Draft, bundle, run)
 	return ReviewResult{Path: path, Omitted: run.Omitted}, err
 }
 
@@ -156,7 +155,7 @@ func validateReviewResponse(response string, packet reviewPacket) (reviewContent
 	return content, nil
 }
 
-func (w *Workspace) stageReview(id string, bundle EvidenceBundle, run reviewRun) (_ string, err error) {
+func (w *Workspace) stageReview(id, previousDraft string, bundle EvidenceBundle, run reviewRun) (string, error) {
 	snapshot, err := yaml.Marshal(bundle.Snapshot)
 	if err != nil {
 		return "", err
@@ -165,31 +164,23 @@ func (w *Workspace) stageReview(id string, bundle EvidenceBundle, run reviewRun)
 	if err != nil {
 		return "", err
 	}
-	for _, dir := range []string{localDir, filepath.Join(localDir, id)} {
-		if err := ensureDirectory(w.root, dir, 0o700); err != nil {
-			return "", err
-		}
-	}
-	local, err := w.openLocal(id)
-	if err != nil {
-		return "", err
-	}
-	defer func() { err = errors.Join(err, local.Close()) }()
-	if err := ensureDirectory(local, "drafts", 0o700); err != nil {
-		return "", err
-	}
-	draft := filepath.Join("drafts", "run-"+strings.ToLower(rand.Text()))
-	if err := local.Mkdir(draft, 0o700); err != nil {
-		return "", err
-	}
-	for _, artifact := range []struct{ name, data string }{
+	files := []draftArtifact{
 		{reviewFile, bundle.Review},
 		{evidenceFile, string(snapshot)},
 		{"generation.json", string(record) + "\n"},
-	} {
-		if err := createText(local, filepath.Join(draft, artifact.name), artifact.data, 0o600); err != nil {
-			return "", errors.Join(err, local.RemoveAll(draft))
+	}
+	if previousDraft != "" {
+		for _, diagram := range []string{dataFlowSection, "infrastructure"} {
+			assets, err := w.readDraftDiagram(id, previousDraft, diagram)
+			if err != nil {
+				return "", err
+			}
+			files = append(files, assets...)
 		}
 	}
-	return filepath.ToSlash(filepath.Join(localDir, id, draft, reviewFile)), nil
+	draft, err := w.stageProjectDraft(id, files)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(filepath.Join(draft, reviewFile)), nil
 }

@@ -195,6 +195,67 @@ agentwiki project verify --draft REVIEW_RUN invoicing
 git diff --no-index projects/invoicing/review.md .agentwiki-local/invoicing/drafts/REVIEW_RUN/review.md
 ```
 
+## Draft a data-flow diagram
+
+Use the selected project's approved connections to stage a data-flow diagram
+and an accessible evidence table. Use `--draft` to continue from a collection
+or review run. Each arrow comes from a connection with recorded evidence.
+The table names the participants, transfer, data categories, trust boundaries,
+and evidence, including attribution for owner statements.
+
+Add optional `label` and `boundary` fields to a repository entry. A resource
+can specify `kind` (`actor`, `service`, `store`, or `queue`) and `boundary`.
+Boundary IDs refer to entries under `trust_boundaries`. Use `data_categories`
+on a connection to describe what moves and `data_flow_unknowns` for gaps to
+review. An unspecified boundary or data category stays unspecified. Collect
+fresh evidence after editing the project manifest.
+
+```yaml
+trust_boundaries:
+  - id: platform
+    label: Application platform
+resources:
+  - id: queue
+    label: Invoice queue
+    kind: queue
+    boundary: platform
+connections:
+  - from: api
+    to: queue
+    action: Publishes an invoice ID
+    data_categories: [Invoice identifier]
+    evidence: ["api:submit.go:18-26"]
+data_flow_unknowns:
+  - Which retention policy applies to queued invoices?
+```
+
+```sh
+agentwiki project data-flow invoicing
+agentwiki project data-flow --draft REVIEW_RUN invoicing
+```
+
+Both commands create a new ignored draft. The review contains a GitHub Mermaid
+block matching `diagrams/data-flow.mmd` and a readable Markdown table. Keep
+handwritten review and infrastructure sections outside the data-flow markers
+so regenerating the diagram preserves them.
+
+For Word export, review the diagram with a locally rendered PNG and its checksum
+record. Install Mermaid CLI separately, for example with
+`pnpm add --global @mermaid-js/mermaid-cli`. AgentWiki uses an installed
+renderer only when you pass `--renderer` and never installs one. Use
+`--puppeteer-config FILE` to select an existing local Chromium configuration.
+
+```sh
+agentwiki project data-flow --draft REVIEW_RUN --renderer mmdc invoicing
+```
+
+A successful render stages `diagrams/data-flow.png` and `diagrams/data-flow.json`
+alongside the Mermaid source. The JSON records hashes of both files and the
+Word caption. Review and promote the three files together with the new review
+section and its matching evidence snapshot. A requested renderer failure
+returns a nonzero exit status and prints the Mermaid and table draft path.
+The new draft contains no data-flow PNG or checksum record in that case.
+
 ## Review and share changes
 
 Save each draft in a fresh directory under `.agentwiki-local/<id>/drafts/`.
