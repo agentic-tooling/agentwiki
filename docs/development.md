@@ -5,7 +5,7 @@ fully supported; the `Justfile` is a convenience layer over those commands.
 
 ## Requirements
 
-- Go 1.25 or newer
+- Go 1.27.5 or newer
 - Git
 - A C compiler and working CGO toolchain
 - Optional: `just`
