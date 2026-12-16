@@ -9,7 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestGHCRCleanupPreview(t *testing.T) {
+func TestGHCRCleanupOnlyDeletesOnWeeklySchedule(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ghcr-cleanup.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -29,11 +29,12 @@ func TestGHCRCleanupPreview(t *testing.T) {
 	if err := yaml.Unmarshal(data, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := workflow.On["workflow_dispatch"]; !ok || len(workflow.On) != 2 || workflow.On["schedule"] == nil {
+	wantSchedule := []any{map[string]any{"cron": "0 6 * * 1"}}
+	if _, ok := workflow.On["workflow_dispatch"]; !ok || len(workflow.On) != 2 || !reflect.DeepEqual(workflow.On["schedule"], wantSchedule) {
 		t.Fatalf("expected manual and scheduled triggers only, got %v", workflow.On)
 	}
 	job, ok := workflow.Jobs["cleanup"]
-	if !ok || len(workflow.Jobs) != 1 || job.If != "github.repository == 'agentic-tooling/agentwiki'" {
+	if !ok || len(workflow.Jobs) != 1 || job.If != "github.repository == 'agentic-tooling/agentwiki' && github.ref == 'refs/heads/main'" {
 		t.Fatal("expected only the repository-scoped cleanup job")
 	}
 	if workflow.Permissions == nil || len(workflow.Permissions) != 0 ||
@@ -51,9 +52,9 @@ func TestGHCRCleanupPreview(t *testing.T) {
 		"delete-partial-images": "true",
 		"delete-ghost-images":   "true",
 		"validate":              "true",
-		"dry-run":               "true",
+		"dry-run":               "${{ github.event_name != 'schedule' }}",
 	}
 	if got := job.Steps[0].With; !reflect.DeepEqual(got, want) {
-		t.Fatalf("cleanup must preview the retention plan without deleting versions, got %v", got)
+		t.Fatalf("cleanup must protect ten tagged images and keep manual runs in preview mode, got %v", got)
 	}
 }
