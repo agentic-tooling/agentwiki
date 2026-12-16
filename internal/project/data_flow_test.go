@@ -44,6 +44,9 @@ func TestDataFlow_DeterministicDiagramAndEvidenceFallback(t *testing.T) {
 	if !strings.Contains(review, "```mermaid\n"+source+"```\n") {
 		t.Fatal("embedded Mermaid differs from its source")
 	}
+	if !strings.Contains(review, "| ------------- | ------------- | -------------- | --------------- | ---------------- | ----------------------------- |") {
+		t.Fatal("data-flow table did not reserve the Word column widths")
+	}
 	for _, want := range []string{"| From | To | Transfer | Data categories | Trust boundaries | Evidence |", "invoice metadata \\| ID", "`api:main.go:3-5`", "`worker:main.go:3-5`", "`owner:Business purpose` (Business owner)", "Customer (actor)", "What is the retention period?", "Old generated prose.", "Human infrastructure bytes.   \r\n"} {
 		if !strings.Contains(review, want) {
 			t.Errorf("review does not contain %q: %s", want, review)

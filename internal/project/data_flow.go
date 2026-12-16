@@ -53,7 +53,7 @@ func (w *Workspace) DataFlow(ctx context.Context, id string, options DataFlowOpt
 	}
 	files := []draftArtifact{{reviewFile, bundle.Review}, {evidenceFile, string(snapshot)}, {dataFlowStem + ".mmd", source}}
 	if options.Draft != "" {
-		peerFiles, err := w.readDraftDiagram(id, options.Draft, "infrastructure")
+		peerFiles, err := w.readDraftInfrastructure(id, options.Draft, bundle)
 		if err != nil {
 			return DataFlowResult{}, err
 		}
@@ -123,7 +123,8 @@ func dataFlowContent(bundle EvidenceBundle) (string, string, error) {
 	var mermaid, table strings.Builder
 	mermaid.WriteString("flowchart LR\n")
 	table.WriteString("| From | To | Transfer | Data categories | Trust boundaries | Evidence |\n")
-	table.WriteString("| --- | --- | --- | --- | --- | --- |\n")
+	// Pandoc uses separator lengths as relative widths. Keep the citations column widest.
+	table.WriteString("| ------------- | ------------- | -------------- | --------------- | ---------------- | ----------------------------- |\n")
 	inside := make(map[string][]flowNode)
 	for _, id := range ids {
 		node := nodes[id]
