@@ -26,22 +26,58 @@ var reservedID = regexp.MustCompile(`^(aux|con|nul|prn|com[0-9]|lpt[0-9])$`)
 // Workspace confines catalog operations to a documentation Git worktree root.
 type Workspace struct {
 	root *os.Root
+	path string // Canonical absolute path used for checkout bindings outside root.
 }
 
 // Open opens a documentation worktree root without searching parent directories.
 func Open(dir string) (*Workspace, error) {
-	root, err := os.OpenRoot(dir)
+	if dir == "" {
+		return nil, errors.New("documentation workspace path is required")
+	}
+	// Resolve symlinks before Abs can collapse a link followed by "..".
+	path, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(path) {
+		path, err = absoluteWorkspacePath(path)
+		if err != nil {
+			return nil, err
+		}
+	}
+	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
 	}
 	info, err := root.Lstat(".git")
 	if err == nil && (info.IsDir() || info.Mode().IsRegular()) {
-		return &Workspace{root: root}, nil
+		return &Workspace{root: root, path: path}, nil
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, errors.Join(err, root.Close())
 	}
 	return nil, errors.Join(fmt.Errorf("%q must be the root of a Git worktree", dir), root.Close())
+}
+
+func absoluteWorkspacePath(path string) (string, error) {
+	// Windows volume-relative and drive-rooted paths use the OS's drive rules.
+	if filepath.VolumeName(path) != "" || strings.HasPrefix(path, string(filepath.Separator)) {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(absolute)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	// Getwd can return PWD. Resolve that path before joining any remaining "..".
+	wd, err = filepath.EvalSymlinks(wd)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(wd, path), nil
 }
 
 func (w *Workspace) Close() error {

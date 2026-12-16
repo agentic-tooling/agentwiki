@@ -7,6 +7,56 @@ import (
 	"testing"
 )
 
+func TestWorkspace_Open_ResolvesSymlinkBeforeParentTraversal(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		relative bool
+	}{
+		{name: "absolute path includes symlink"},
+		{name: "relative path with symlink in PWD", relative: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := t.TempDir()
+			linkParent := filepath.Join(base, "link-parent")
+			targetParent := filepath.Join(base, "target-parent")
+			target := filepath.Join(targetParent, "child")
+			for _, dir := range []string{filepath.Join(linkParent, ".git"), filepath.Join(targetParent, ".git"), target} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(linkParent, "link")
+			if err := os.Symlink(target, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			docs := link + string(filepath.Separator) + ".."
+			if tt.relative {
+				t.Chdir(target)
+				t.Setenv("PWD", link)
+				docs = ".."
+			}
+			w, err := Open(docs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := w.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			if err := w.Init(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(targetParent, catalogFile)); err != nil {
+				t.Errorf("expected catalog in the symlink target's parent: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(linkParent, catalogFile)); !os.IsNotExist(err) {
+				t.Errorf("unexpected catalog in the symlink's parent: %v", err)
+			}
+		})
+	}
+}
+
 func TestWorkspace_Add_RejectsInvalidIDs(t *testing.T) {
 	w := workspaceFixture(t)
 	for _, id := range []string{"../escape", "a/b", "a\\b", "..", "", "UPPER", "two--hyphens", "nul", "com1", strings.Repeat("a", 65)} {
