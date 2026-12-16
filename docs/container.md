@@ -4,10 +4,10 @@ The AgentWiki container is a production-oriented CLI runtime for deterministic
 wiki generation. It sets `ENTRYPOINT ["agentwiki"]`, uses `/workspace` as the
 working directory, and runs as numeric non-root user `65532:65532` by default.
 
-The image does not bundle or authenticate Claude, Codex, or OpenCode. Harness
-backed generation requires a separately maintained derived image and an explicit
-authentication strategy. Do not copy or mount personal agent credentials into
-the base image.
+The base image includes Git. Use the [native CLI](releases.md#install-verified-downloads)
+when you need a locally installed coding agent, a Mermaid renderer, or Pandoc
+for Word export. The image ships without those tools. Keep personal agent
+credentials out of the image and its mounts.
 
 ## Build Locally
 
@@ -64,7 +64,7 @@ or `:z`, depending on whether the repository is shared with other containers.
 
 ## Smoke Test
 
-The smoke script builds no image itself; pass the image you want to test:
+Build the image first, then pass its tag to the smoke script.
 
 ```sh
 scripts/container-smoke.sh agentwiki:dev
@@ -87,10 +87,10 @@ The image accepts OCI/build-info args:
 
 ```sh
 docker build \
-  --build-arg VERSION=v0.0.1 \
+  --build-arg VERSION=dev \
   --build-arg REVISION="$(git rev-parse HEAD)" \
   --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  -t agentwiki:0.0.1 .
+  -t agentwiki:dev .
 ```
 
 These values populate the AgentWiki build-info variables and matching OCI
@@ -100,22 +100,26 @@ labels:
 - `org.opencontainers.image.revision`
 - `org.opencontainers.image.created`
 
-The default local image uses `VERSION=dev`, so untagged local builds do not
-masquerade as release `0.0.1` builds.
+Keep the default `VERSION=dev` for local builds.
 
 ## Published Images
 
-Release images are published to `ghcr.io/agentic-tooling/agentwiki` only with
-immutable tags:
+The GitHub Container Registry package has its own access settings. If an
+anonymous pull is denied, sign in to `ghcr.io` with an account that has read
+access to the package, or [build the image locally](#build-locally).
+
+Pull a published version by release tag or by the full commit SHA. Both
+commands below select the same release.
 
 ```sh
-docker run --rm ghcr.io/agentic-tooling/agentwiki:v0.0.1 --version
-docker run --rm ghcr.io/agentic-tooling/agentwiki:sha-<full-revision> --version
+docker run --rm ghcr.io/agentic-tooling/agentwiki:v0.10.0 --version
+docker run --rm ghcr.io/agentic-tooling/agentwiki:sha-25b7f4324c824c38368a443fce5104579ba7bc3d --version
 ```
 
 There is no `latest` tag and no branch, short-SHA, or `X.Y` alias. See
 [Releases](releases.md) for publication policy, provenance, SBOM, and recovery
-details.
+details. [Retention](releases.md#container-retention) limits how long older
+container images remain available. Native downloads stay on the release page.
 
 ## Troubleshooting
 

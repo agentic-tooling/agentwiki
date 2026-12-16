@@ -1,19 +1,28 @@
 # Using AgentWiki
 
 AgentWiki builds a local, inspectable repository index and an evidence-backed
-Markdown wiki. It can generate the basic wiki deterministically or ask an
-already-installed coding-agent CLI to generate an architecture page. It does not
-use a direct model API key.
+Markdown wiki.
+
+- [Generate a wiki offline](#generate-a-wiki-for-future-agent-sessions)
+- [Add agent-generated prose](#generate-an-architecture-page)
+- [Maintain the wiki](#maintain-the-wiki-after-source-changes)
+- [Render diagram images](#dependency-diagrams)
+- [Configure AgentWiki](#configuration)
+
+For reviewed documentation that spans source repositories, use a dedicated
+documentation checkout. See [Shared Project Documentation](project-documentation.md)
+and [Word Export](docx-export.md).
 
 ## Requirements
 
-- Go 1.27.5 or newer for building from source
-- Git
-- A C compiler and working CGO toolchain for the tree-sitter grammars
-- Optionally, an installed and authenticated `claude`, `codex`, or `opencode`
-  CLI
+- Git and [AgentWiki](releases.md#install-verified-downloads) for repository workflows
+- Go 1.27.5 or newer and a C compiler with CGO enabled if building from source
+- An installed and authenticated `claude`, `codex`, or `opencode` CLI if you
+  enable agent-generated prose
 
-AgentWiki must be run from inside a Git repository.
+Run single-repository wiki commands from your source checkout. The
+[`project` commands](project-documentation.md) operate on a separate
+documentation checkout, which you can also select with `--docs`.
 
 ## Install from source
 
@@ -42,31 +51,20 @@ For local build, install, Just, and versioning details, see
 
 ## Generate a wiki for future agent sessions
 
-Start with a clean repository or a disposable branch so that the generated
-artifacts are easy to inspect and remove:
+Run these commands from the source checkout. A clean working tree makes it
+easier to review the generated files.
 
 ```sh
 cd /path/to/project
-agentwiki init --harness opencode
+agentwiki init
 agentwiki generate
-agentwiki agents install --target codex
 agentwiki verify --strict
 ```
 
-This is the shortest complete workflow:
-
-- `init --harness opencode` saves OpenCode as the default generator.
-- `generate` scans the repository and writes the wiki index, quickstart, source
-  map, module pages, and harness-generated architecture and module overviews.
-- `agents install --target codex` adds repository instructions that direct
-  future Codex sessions to the wiki and index before broad source exploration.
-- `verify --strict` confirms that every generated citation resolves against the
-  persisted index.
-
-The harness and instruction target have different jobs and do not need to
-match. The harness generates prose for the wiki. The target selects which future
-agent sessions receive repository guidance. Codex and OpenCode both use
-`AGENTS.md`, while Claude uses `CLAUDE.md`.
+Open `.agentwiki/wiki/index.md` for the generated wiki. AgentWiki writes the
+machine-readable repository index to `.agentwiki/index/`. To point future
+coding-agent sessions at these artifacts, [install agent instructions](#install-agent-instructions)
+after generation.
 
 `generate` runs a fresh scan by default. You do not need to run `scan` first.
 The separate command is useful when you only want to inspect or refresh the
@@ -79,26 +77,18 @@ agentwiki scan --json
 
 ### Generate without an agent CLI
 
-Use the deterministic workflow when you do not want AgentWiki to invoke an
-agent CLI:
+Fresh projects use `harness: none` by default. This workflow runs offline and
+produces Mermaid source and the following Markdown pages under `.agentwiki/wiki/`.
 
-```sh
-cd /path/to/project
-agentwiki init --harness none
-agentwiki generate
-agentwiki agents install --target codex
-agentwiki verify --strict
-```
+- `index.md`
+- `quickstart.md`
+- `source-map.md`
+- `modules/<slug>.md`, one per qualifying directory
 
-The deterministic generator writes:
-
-- `.agentwiki/wiki/index.md`
-- `.agentwiki/wiki/quickstart.md`
-- `.agentwiki/wiki/source-map.md`
-- `.agentwiki/wiki/modules/<slug>.md`, one per qualifying directory
-
-These pages are derived only from the persisted index. No agent CLI or network
-access is required.
+In a checkout with a harness or renderer configured, use
+`agentwiki generate --no-prose --no-render` for one run without either external
+tool. Regenerated modules use placeholder overviews, and an existing
+`architecture.md` can still need a refresh after source changes.
 
 ## Index and module pages
 
@@ -156,8 +146,8 @@ A JSON dry run reports `pages_planned`.
 
 ## Generate an architecture page
 
-Set the default harness during initialization when you want an agent-generated
-architecture page:
+Set the default harness when initializing a new checkout to generate an
+architecture page and per-module overviews.
 
 ```sh
 agentwiki init --harness codex
@@ -165,8 +155,8 @@ agentwiki generate
 ```
 
 `init --harness codex` persists `codex` as the default in
-`.agentwiki/config.yaml`. Later `generate` and `update` commands read that
-configuration, so you do not need to repeat `--harness codex` on each run.
+`.agentwiki/config.yaml`. In an initialized checkout, edit `harness` in that
+file. Later `generate` and `update` commands read the saved setting.
 
 The supported harness names are `claude`, `codex`, and `opencode`:
 
@@ -176,11 +166,11 @@ agentwiki generate --harness codex
 agentwiki generate --harness opencode
 ```
 
-The selected CLI must already be installed and authenticated. AgentWiki
-passes it a constrained prompt built from the index, validates the returned
-Markdown against that index, and writes the page itself. A successful harness
-run adds `.agentwiki/wiki/architecture.md` and records audit information
-under `.agentwiki/runs/`.
+The selected CLI must already be installed and authenticated. AgentWiki passes
+it prompts built from indexed repository evidence. A run can consume usage
+through the selected CLI's provider. AgentWiki validates the returned Markdown
+and writes `.agentwiki/wiki/architecture.md`. Audit artifacts under
+`.agentwiki/runs/` can contain repository evidence and raw model output.
 
 For safe inspection of harness audit records and live smoke tests, see
 [Harness Troubleshooting](harness-troubleshooting.md).
@@ -209,7 +199,7 @@ and tests, respectively. Citations must refer to a file and line range shown
 in that section's prompt. AgentWiki assembles the Markdown and builds the
 Evidence section from the accepted citations.
 
-The four requests run sequentially, with at most one repair per section.
+Requests run sequentially, with up to four initial calls and one repair per section.
 Each attempt uses the configured `harness_timeout` or `--timeout` and a
 24,000-byte prompt cap, including repair feedback. A section with no eligible
 indexed evidence costs no request. A failed section stops generation before
@@ -237,31 +227,31 @@ were outside the measurement.
 ## Control the harness model
 
 AgentWiki can pass an explicit model string to `claude`, `codex`, or
-`opencode`. Model identifiers are harness-specific opaque strings; AgentWiki
-does not maintain a provider allowlist and cannot grant access to a model that
-the selected CLI, account, workspace, or provider does not already expose.
+`opencode`. Use a model ID available to the selected CLI and account.
+AgentWiki passes the ID through to the CLI.
 
-Persist a default model during initialization:
+To save a default model during initialization, replace `MODEL_ID` with the
+actual ID.
 
 ```sh
-agentwiki init --harness codex --model gpt-5.6-terra
+agentwiki init --harness codex --model MODEL_ID
 agentwiki generate
 ```
 
-Override the model for one generation without changing config:
+To use a different model for one run, replace `OTHER_MODEL_ID` below.
 
 ```sh
-agentwiki generate --harness codex --model gpt-5.6-sol
+agentwiki generate --harness codex --model OTHER_MODEL_ID
 ```
 
-Generation precedence is:
+Generation uses the first available choice in this order.
 
 1. `agentwiki generate --model MODEL`
 2. `model` in `.agentwiki/config.yaml`
 3. the selected harness CLI's own default
 
 `agentwiki update` deliberately has no `--model` flag. It uses only the
-persisted `model` value so repeated surgical updates stay reproducible. If
+persisted `model` value so repeated updates stay reproducible. If
 `architecture.md` was generated with a one-run `generate --model` override and
 no persistent model exists, update fails closed and asks you to add that model
 to config instead of silently switching back to the harness default.
@@ -346,12 +336,10 @@ The timeout uses Go duration syntax such as `30s`, `2m30s`, or `10m`. Empty,
 malformed, zero, negative, and greater-than-`1h` values are rejected before
 harness detection or invocation.
 
-The timeout applies to each harness invocation only. If the first architecture
-or module draft fails strict validation, repair is a second invocation
-with the same timeout, so a two-attempt generation can spend up to roughly twice
-the configured timeout in harness execution. Timeout failures are treated as
-process failures and do not trigger repair. Harness detection remains separate
-and keeps its existing short detection timeout.
+The timeout applies to each invocation. An initial draft and its repair can
+each use the full timeout. Sectioned architecture can make up to eight calls
+before any module overviews run. A timeout ends that attempt as a process
+failure. Harness detection uses its own short timeout.
 
 Preview generation without writing wiki pages:
 
@@ -364,20 +352,22 @@ persisted index. Use `--no-scan` only when a current index already exists.
 
 ## Install agent instructions
 
-AgentWiki can add a marked, managed section to repository-level assistant
-instructions:
+After generation, add a managed block to the repository instructions used by
+your coding agent.
 
 ```sh
 agentwiki agents install --target codex
-agentwiki agents install --target claude
-agentwiki agents install --target opencode
-agentwiki agents install --target all
+git status --short
+git diff -- AGENTS.md CLAUDE.md
 ```
 
 The `codex` and `opencode` targets manage `AGENTS.md`; the `claude` target
-manages `CLAUDE.md`; `all` manages both files. Existing content outside the
-AgentWiki markers is preserved, and rerunning the command is normally a
-no-op.
+manages `CLAUDE.md`; the default, `all`, manages both. Choose the target for the
+agent that will read the wiki. The generation harness is configured separately.
+Review newly created instruction files in your editor and review changes to
+tracked files in the diff. The installer preserves existing content outside its
+markers. Rerun the installer if you add an architecture page and want the
+instructions to link to it.
 
 Only project scope is currently supported. If the repository was initialized
 with `--no-agent-files`, the installer remains disabled until
@@ -401,11 +391,10 @@ Apply the plan with:
 agentwiki update
 ```
 
-The updater stages the proposed index and page replacements, regenerates only
-affected pages, verifies the complete staged wiki, and then atomically writes
-the new artifacts to the configured wiki directory. It does not create a Git
-commit. It preserves byte-identical pages and writes nothing when the wiki is
-already current.
+The updater stages the proposed index and affected pages, verifies the complete
+staged wiki, and publishes the new artifacts to the configured wiki directory.
+Review the result before committing. The updater preserves byte-identical pages
+and writes nothing when the wiki is already current.
 
 If a module's file paths and hashes stay the same, update reuses its overview
 while refreshing affected tables and import lists. If an overview links to a
@@ -422,10 +411,12 @@ agentwiki update --plan --json
 agentwiki update --json
 ```
 
-For the normal maintenance loop, prefer `update --plan` followed by `update`
-instead of running `scan` first. A manual scan advances the persisted index;
-the updater can recover from that state, but it may need broader regeneration
-because page dependencies still describe the previous index.
+Start maintenance with `update --plan`. A manual scan or a generation dry run
+can advance the persisted index ahead of the wiki. If that happens, use
+`update --plan` to see the recovery work, then run `update` to reconcile the
+artifacts. Recovery can touch more pages because dependencies may still describe
+the earlier index. Apply the same workflow when source changes after a
+`generate --no-scan` run based on an older index.
 
 ## Verify citations
 
@@ -447,12 +438,8 @@ Recognized citations include ranged references such as
 renderer. It verifies indexed files, line ranges, symbols, and secret-file
 restrictions without opening live source files.
 
-This distinction matters:
-
-- `agentwiki verify --strict` answers: "Does this wiki resolve against the
-  persisted index?"
-- `agentwiki update --plan` answers: "Has live source drifted from the index,
-  and which pages are affected?"
+Use `agentwiki update --plan` to check for source changes and see which pages
+need an update, even after strict verification passes.
 
 Strict mode exits nonzero when errors are present. Warnings are reported but do
 not make strict verification fail.
@@ -490,7 +477,8 @@ one Mermaid neighborhood to `wiki/diagrams/modules/<slug>.mmd` per module.
 The index embeds the repository graph. Modules with an internal import edge
 embed their own one-hop graph. External imports appear in the Markdown tables.
 
-The default limit is 30 nodes per diagram. A large repository graph groups
+Mermaid source is enabled by default. The default limit is 30 nodes per
+diagram. A large repository graph groups
 modules by top-level directory, then keeps the most connected directories and
 groups the rest under `other` if needed. A large module neighborhood keeps its
 dependencies before its dependents and groups omitted neighbors. The Mermaid
@@ -518,13 +506,15 @@ diagrams:
   format: svg
 ```
 
-Set the exact template in your own environment to authorize it for both
-`generate` and `update`. For a single run, pass that same quoted template
-with `--allow-renderer`. AgentWiki requires approval before running a
-renderer because a checkout can supply its own configuration.
+To authorize the configured renderer when new images are needed, pass the exact
+quoted template with `--allow-renderer` for one `generate` or `update` run.
+`AGENTWIKI_ALLOWED_RENDERER` authorizes that template for commands launched
+from the same environment. Review the template before authorizing it because
+the checkout supplies the configuration.
 
 ```sh
 export AGENTWIKI_ALLOWED_RENDERER='mmdc -i {input} -o {output} -b transparent'
+agentwiki update
 ```
 
 AgentWiki passes arguments directly to the renderer and substitutes temporary
@@ -614,7 +604,9 @@ The index and wiki can remain local or be shared with the repository:
 
 - For local-only use, ignore the entire configured wiki directory.
 - For a shared wiki, commit the configuration, index, wiki, and dependency
-  metadata, but ignore the `runs/` subdirectory containing harness audit data.
+  metadata together. Keep the `runs/` subdirectory containing harness audit
+  data out of version control. If you set a custom wiki directory, include its
+  location pointer with shared state or ignore it with local-only state.
 
 Review changes to `AGENTS.md` and `CLAUDE.md` separately. Those files may
 already be part of the repository's committed assistant instructions.

@@ -3,61 +3,62 @@
 AgentWiki records harness invocations under the active state directory's
 `runs/` directory. Use the troubleshooting script when an architecture page or
 module overview fails, needs repair, or behaves differently from an interactive
-CLI run. Individual `result.json` files flag truncated module prompts and
-discarded overviews.
+CLI run. The script is in the AgentWiki source checkout and uses Go to read the
+audit records. See [Using AgentWiki](usage.md#generate-an-architecture-page) for
+harness configuration.
 
 ## Inspect Existing Runs
 
-Inspect is read-only:
+Run this from the AgentWiki source checkout and pass the root of the repository
+whose runs you want to inspect.
 
 ```sh
-scripts/harness-troubleshoot.sh inspect --repo /path/to/repo
+./scripts/harness-troubleshoot.sh inspect --repo /path/to/source-checkout
 ```
 
-The command summarizes recorded harness runs for the active `.agentwiki/runs`
-directory. It does not invoke a provider CLI, re-run generation, read raw model
-Markdown, or print raw prompts, stdout, or stderr.
-
-The output is redacted for sharing. It keeps the facts needed to diagnose a run:
-harness name, prompt kind, requested model, requested timeout, adapter command
-shape, exit status, elapsed time, validation result, and artifact paths.
+Inspect is read-only and runs offline. It summarizes the start time, harness,
+page, purpose, attempt number, exit status, and validation result from each
+`result.json`. For sectioned architecture, it also reports the section,
+prompt bytes, and duration. It omits raw prompts, stdout, stderr, and model
+Markdown. Review page and section names before sharing the summary.
 
 ## Live Smoke Test
 
-Live mode creates a temporary repository, initializes AgentWiki, runs one
-generation with the selected harness, inspects the resulting audit records, and
-then removes the temporary repository:
+Live mode creates a temporary fixture repository, runs generation and strict
+verification with the selected harness, inspects its audit records, and removes
+the fixture.
 
 ```sh
-AGENTWIKI_BIN=./dist/agentwiki \
-  scripts/harness-troubleshoot.sh live --harness codex --yes
+./scripts/harness-troubleshoot.sh live --harness codex --yes
 ```
 
 `--yes` is required because live mode can consume provider usage. The selected
 CLI must already be installed and authenticated in the current environment.
 
-Live mode reports whether `architecture.md` completed with one initial
-invocation, required an initial plus repair invocation, or failed during init,
-generation, or audit inspection. A generation timeout is treated as a process
-failure and does not trigger repair.
+Live mode reports the number of architecture invocations on success, or names
+the failed step and reports how many invocations were recorded. A generation
+timeout is a process failure.
 
-Set `AGENTWIKI_BIN` when you want to test a specific binary. If it is unset, the
-script uses `agentwiki` from `PATH`.
+By default the script uses `agentwiki` from `PATH`. Set `AGENTWIKI_BIN` to test
+a specific binary.
 
 ## Failure Interpretation
 
 - Detection failures mean the selected CLI could not be found or could not pass
   its short availability check.
-- Initial generation failures mean the first provider invocation failed or
-  returned unusable Markdown.
-- Repair failures mean the first draft was captured and validated, but the
-  second provider invocation did not produce a valid repaired page.
-- Strict verification failures mean generated citations did not resolve against
-  the persisted index.
+- A process failure or timeout can occur before Markdown validation. Check the
+  process exit and the `validation` field in the summary.
+- A failed validation can trigger one repair attempt. If the repair fails for
+  a module overview, AgentWiki writes the deterministic placeholder and
+  reports discarded prose. If a required architecture section fails,
+  sectioned generation stops without publishing a new wiki.
+- A strict verification failure can point to invalid citations, wiki links,
+  or diagrams. Read the errors from `agentwiki verify --strict` for the paths.
 
-Inspect the redacted run summary first. Use raw run artifacts only when you are
-working locally and understand that they may contain repository-sensitive
-prompts, model output, or diagnostics.
+Start with the redacted run summary. For more detail, inspect the raw artifacts
+locally. Individual `result.json` files can record truncated module prompts
+and discarded overviews. Keep raw artifacts out of shared reports because they
+may contain repository-sensitive prompts, model output, or diagnostics.
 
 ## State Directories
 

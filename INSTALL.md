@@ -1,12 +1,13 @@
 # AgentWiki Install
 
-This archive contains a native `agentwiki` binary for one supported platform.
-Place the binary on your `PATH`, then run:
+Place the extracted `agentwiki` binary (`agentwiki.exe` on Windows) in a
+directory on your `PATH`. Install Git and check the CLI version.
 
 ```sh
 agentwiki --version
 ```
 
-Linux and macOS users may use the verified installer from this repository when
-release artifacts are published. Windows users should install the included
-`agentwiki.exe` manually.
+For a first run, open a Git repository and follow the
+[quickstart](https://github.com/agentic-tooling/agentwiki#agentwiki).
+For checksum verification, the Linux and macOS installer, and alternative
+install methods, see the [release guide](https://github.com/agentic-tooling/agentwiki/blob/main/docs/releases.md#install-verified-downloads).
