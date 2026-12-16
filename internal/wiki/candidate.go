@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/harness"
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/render"
 	"github.com/agentic-tooling/agentwiki/internal/update"
 )
@@ -21,15 +24,19 @@ type PageCandidate struct {
 }
 
 type candidateOptions struct {
-	Root     string
-	BaseDir  string
-	IndexDir string
-	WikiDir  string
-	Index    index.Loaded
-	Pages    []string
-	Harness  harness.Harness
-	Model    string
-	Timeout  time.Duration
+	Root       string
+	BaseDir    string
+	IndexDir   string
+	WikiDir    string
+	Config     config.Config
+	Version    string
+	Index      index.Loaded
+	Selection  modules.Selection
+	RenderOpts render.PageOptions
+	Pages      []string
+	Harness    harness.Harness
+	Model      string
+	Timeout    time.Duration
 }
 
 type harnessAudit struct {
@@ -54,10 +61,14 @@ func buildCandidates(ctx context.Context, opts candidateOptions) ([]PageCandidat
 		}
 		var candidate PageCandidate
 		var err error
-		switch page {
-		case "quickstart.md", "source-map.md":
+		switch {
+		case page == "quickstart.md" || page == "source-map.md":
 			candidate, err = buildDeterministicCandidate(opts.Index, opts.WikiDir, page)
-		case ArchitecturePage:
+		case page == IndexPage:
+			candidate, err = buildIndexCandidate(opts)
+		case isModulePage(page):
+			candidate, err = buildModuleCandidate(opts, page)
+		case page == ArchitecturePage:
 			candidate, audit, err = buildArchitectureCandidate(ctx, opts)
 		default:
 			err = fmt.Errorf("page %s has no registered generator", page)
@@ -86,6 +97,29 @@ func buildDeterministicCandidate(idx index.Loaded, wikiDir, page string) (PageCa
 		return PageCandidate{}, fmt.Errorf("page %s is not deterministic", page)
 	}
 	dependency, err := buildPageDependency(idx, page, "deterministic", generator, "", "", "", markdown, inputs, nil, true)
+	if err != nil {
+		return PageCandidate{}, err
+	}
+	return PageCandidate{Name: page, Markdown: markdown, Dependency: dependency}, nil
+}
+
+func buildIndexCandidate(opts candidateOptions) (PageCandidate, error) {
+	markdown := render.IndexMarkdown(opts.Index, opts.Selection, opts.RenderOpts)
+	dependency, err := buildIndexDependency(opts.Index, ModuleOptions(opts.Config), markdown)
+	if err != nil {
+		return PageCandidate{}, err
+	}
+	return PageCandidate{Name: IndexPage, Markdown: markdown, Dependency: dependency}, nil
+}
+
+func buildModuleCandidate(opts candidateOptions, page string) (PageCandidate, error) {
+	slug := strings.TrimSuffix(strings.TrimPrefix(page, "modules/"), ".md")
+	module, ok := opts.Selection.Lookup(slug)
+	if !ok {
+		return PageCandidate{}, fmt.Errorf("module page %s no longer has a qualifying directory", page)
+	}
+	markdown := render.ModuleMarkdown(opts.Index, module, opts.Selection, opts.RenderOpts)
+	dependency, err := buildModuleDependency(opts.Index, module, opts.RenderOpts, markdown)
 	if err != nil {
 		return PageCandidate{}, err
 	}

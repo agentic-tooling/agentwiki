@@ -2,10 +2,15 @@ package wiki
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/index"
+	"github.com/agentic-tooling/agentwiki/internal/modules"
 	"github.com/agentic-tooling/agentwiki/internal/render"
 	"github.com/agentic-tooling/agentwiki/internal/update"
 )
@@ -14,6 +19,9 @@ type GenerateOptions struct {
 	Root   string
 	Config config.Config
 	DryRun bool
+	// Version is the agentwiki version stamped into the index.md footer. Tests
+	// pin it; an empty value resolves the build's own version.
+	Version string
 }
 
 type GenerateResult struct {
@@ -30,11 +38,21 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 		return GenerateResult{}, err
 	}
 
-	pages := map[string]string{
-		"quickstart.md": render.QuickstartMarkdown(idx, opts.Config.WikiDir),
-		"source-map.md": render.SourceMapMarkdown(idx),
+	moduleOpts := ModuleOptions(opts.Config)
+	selection := modules.Select(idx.Snapshot(), moduleOpts)
+	renderOpts := pageOptions(opts.Config, opts.Version, architectureExists(baseDir))
+	pages, dependencies, err := buildModulePages(idx, selection, moduleOpts, renderOpts)
+	if err != nil {
+		return GenerateResult{}, err
 	}
-	names := []string{"quickstart.md", "source-map.md"}
+	pages["quickstart.md"] = render.QuickstartMarkdown(idx, opts.Config.WikiDir)
+	pages["source-map.md"] = render.SourceMapMarkdown(idx)
+
+	names := make([]string, 0, len(pages))
+	for name := range pages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	if opts.DryRun {
 		return GenerateResult{Pages: names}, nil
 	}
@@ -46,7 +64,28 @@ func GenerateNone(ctx context.Context, opts GenerateOptions) (GenerateResult, er
 	if err != nil {
 		return GenerateResult{}, err
 	}
-	if _, err := commitPagesAndDependencies(baseDir, pages, []update.PageDependency{quickstart, sourceMap}); err != nil {
+	present, err := loadWikiPages(filepath.Join(baseDir, "wiki"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return GenerateResult{}, err
+	}
+	previous, err := update.LoadDependencies(baseDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return GenerateResult{}, fmt.Errorf("load page dependencies: %w", err)
+	}
+	managed := managedModulePageHashes(previous)
+	if errors.Is(err, os.ErrNotExist) {
+		for _, dependency := range dependencies {
+			if content, exists := present[dependency.Page]; exists && update.HashBytes(content) == dependency.OutputHash {
+				managed[dependency.Page] = dependency.OutputHash
+			}
+		}
+	}
+	removals, err := modulePageRemovals(present, selection, managed)
+	if err != nil {
+		return GenerateResult{}, err
+	}
+	dependencies = append(dependencies, quickstart, sourceMap)
+	if _, err := commitPagesAndDependencies(baseDir, pages, dependencies, removals); err != nil {
 		return GenerateResult{}, err
 	}
 	return GenerateResult{Pages: names}, nil

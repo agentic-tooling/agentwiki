@@ -25,6 +25,10 @@ const readmeSummaryCap = 500
 // first paragraph; the opening paragraph always lives well within this.
 const readmeReadCap = 64 * 1024
 
+// goModReadCap bounds how many bytes of go.mod we read looking for its module
+// line, which is conventionally first.
+const goModReadCap = 64 * 1024
+
 type Options struct {
 	Root     string
 	Config   config.Config
@@ -83,6 +87,7 @@ func Collect(ctx context.Context, opts Options) (index.Snapshot, error) {
 	walk.Errors = append(walk.Errors, source.Errors...)
 	repo := index.RepoInfo{Root: "."}
 	repo.ReadmeSummary = readmeSummary(opts.Root, walk.Files, opts.OpenFile)
+	repo.GoModule = goModulePath(opts.Root, walk.Files, opts.OpenFile)
 	return index.CanonicalSnapshot(index.Snapshot{
 		Repo:      repo,
 		Git:       gitInfo,
@@ -131,6 +136,41 @@ func readmeSummary(root string, files []index.FileRecord, openFile func(string) 
 		return ""
 	}
 	return firstParagraph(string(content))
+}
+
+// goModulePath reads the module path from a root go.mod so import resolution
+// can require local Go imports to carry it. It returns an empty string when the
+// file is absent, unreadable, or has no module line.
+func goModulePath(root string, files []index.FileRecord, openFile func(string) (*os.File, error)) string {
+	found := false
+	for _, file := range files {
+		if file.Path == "go.mod" && !file.SecretLike {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ""
+	}
+	if openFile == nil {
+		openFile = os.Open
+	}
+	file, err := openFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, goModReadCap))
+	if err != nil {
+		return ""
+	}
+	for _, raw := range strings.Split(string(content), "\n") {
+		line := strings.TrimSpace(raw)
+		if modulePath, ok := strings.CutPrefix(line, "module "); ok {
+			return strings.Trim(strings.TrimSpace(modulePath), `"`)
+		}
+	}
+	return ""
 }
 
 // pickReadme returns the repo-relative path of the root-level README to

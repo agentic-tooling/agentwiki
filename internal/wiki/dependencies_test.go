@@ -25,7 +25,7 @@ func TestGenerateNoneWritesDeterministicPageDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Pages) != 2 || state.Pages[0].Page != "quickstart.md" || state.Pages[1].Page != "source-map.md" {
+	if len(state.Pages) != 3 || state.Pages[0].Page != "index.md" || state.Pages[1].Page != "quickstart.md" || state.Pages[2].Page != "source-map.md" {
 		t.Fatalf("pages = %#v, want deterministic page records", state.Pages)
 	}
 	for _, dependency := range state.Pages {
@@ -33,7 +33,7 @@ func TestGenerateNoneWritesDeterministicPageDependencies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if dependency.Kind != "deterministic" || dependency.InputHash == "" || dependency.OutputHash != update.HashBytes(page) {
+		if dependency.InputHash == "" || dependency.OutputHash != update.HashBytes(page) {
 			t.Fatalf("dependency = %#v, want deterministic hashes", dependency)
 		}
 		if !containsString(dependency.Files, "main.go") {
@@ -69,8 +69,8 @@ func TestGenerateHarnessMergesCitationsAndOmitsSecretPromptFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Pages) != 3 {
-		t.Fatalf("pages = %#v, want three merged page records", state.Pages)
+	if len(state.Pages) != 4 {
+		t.Fatalf("pages = %#v, want four merged page records", state.Pages)
 	}
 	architecture := dependencyByPage(t, state, ArchitecturePage)
 	if architecture.Kind != "harness" || architecture.Harness != "fake" || architecture.Generator != architectureGenerator {
@@ -193,7 +193,7 @@ func TestCommitRollsBackPageWhenDependencyWriteFails(t *testing.T) {
 	newDependency.IndexHash = "new-index"
 	newDependency.InputHash = "new-input"
 	newDependency.OutputHash = "new-output"
-	_, err := commitPagesAndDependencies(baseDir, map[string]string{"quickstart.md": "new page\n"}, []update.PageDependency{newDependency})
+	_, err := commitPagesAndDependencies(baseDir, map[string]string{"quickstart.md": "new page\n"}, []update.PageDependency{newDependency}, nil)
 	if err == nil {
 		t.Skip("filesystem permitted temp-file creation despite read-only directory mode")
 	}
@@ -233,7 +233,7 @@ func TestGenerateHarnessRollsBackWhenSuccessRunCannotBeRecorded(t *testing.T) {
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	if len(state.Pages) != 2 {
+	if len(state.Pages) != 3 {
 		t.Fatalf("dependency pages = %#v, want only deterministic pages after architecture rollback", state.Pages)
 	}
 	for _, page := range []string{"quickstart.md", "source-map.md"} {

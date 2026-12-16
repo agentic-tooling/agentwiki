@@ -47,7 +47,12 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 		return GenerateResult{}, err
 	}
 
-	pages := []string{"quickstart.md", "source-map.md", ArchitecturePage}
+	deterministic, err := GenerateNone(ctx, GenerateOptions{Root: opts.Root, Config: cfg, DryRun: true})
+	if err != nil {
+		return GenerateResult{}, err
+	}
+	pages := append(deterministic.Pages, ArchitecturePage)
+	sort.Strings(pages)
 	if opts.DryRun {
 		return GenerateResult{Pages: pages}, nil
 	}
@@ -90,6 +95,7 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 		baseDir,
 		map[string]string{ArchitecturePage: result.Markdown},
 		[]update.PageDependency{dependency},
+		nil,
 	)
 	if err != nil {
 		if _, writeErr := writeHarnessAudit(baseDir, audit, err); writeErr != nil {
@@ -98,6 +104,11 @@ func GenerateHarness(ctx context.Context, opts HarnessOptions) (GenerateResult, 
 		return GenerateResult{}, err
 	}
 	if _, err := writeHarnessAudit(baseDir, audit, nil); err != nil {
+		return GenerateResult{}, rollbackAfter(err, rollback)
+	}
+	// index.md links architecture.md only when the page exists, so it is
+	// re-rendered once the harness page has landed.
+	if _, err := GenerateNone(ctx, GenerateOptions{Root: opts.Root, Config: cfg}); err != nil {
 		return GenerateResult{}, rollbackAfter(err, rollback)
 	}
 	return GenerateResult{Pages: pages}, nil

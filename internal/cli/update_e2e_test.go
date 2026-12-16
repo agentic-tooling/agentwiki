@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -55,8 +56,8 @@ func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 			t.Fatalf("plan changes missing %s: %#v", code, plan.Changes)
 		}
 	}
-	if len(plan.Pages) != 2 || plan.AlreadyCurrent {
-		t.Fatalf("plan pages = %#v, want both deterministic pages", plan.Pages)
+	if len(plan.Pages) != 3 || plan.AlreadyCurrent {
+		t.Fatalf("plan pages = %#v, want every deterministic page", plan.Pages)
 	}
 	for _, expected := range []struct {
 		page  string
@@ -81,7 +82,7 @@ func TestE2EInstallPlanAndUpdateAcrossWorkingTreeStates(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatalf("decode update result: %v\n%s", err, stdout)
 	}
-	if result.AlreadyCurrent || len(result.EvaluatedPages) != 2 || len(result.ChangedPages) == 0 || !result.Verification.OK {
+	if result.AlreadyCurrent || len(result.EvaluatedPages) != 3 || len(result.ChangedPages) == 0 || !result.Verification.OK {
 		t.Fatalf("update result = %#v", result)
 	}
 	if _, err := update.LoadSuccessfulState(filepath.Join(repo.root, ".agentwiki")); err != nil {
@@ -153,6 +154,242 @@ func TestE2EHarnessFailuresAreRedactedAndNonDestructive(t *testing.T) {
 	}
 	if page := repo.read(".agentwiki/wiki/architecture.md"); !strings.Contains(page, "main.go:1-5") {
 		t.Fatalf("architecture after recovery = %q", page)
+	}
+}
+
+const moduleA = "package a\n\nfunc One() {}\nfunc Two() {}\nfunc Three() {}\nfunc Four() {}\nfunc hidden() {}\n"
+const moduleB = "package b\n\nfunc One() {}\nfunc Two() {}\nfunc Three() {}\nfunc Four() {}\nfunc Five() {}\nfunc Six() {}\n"
+
+func moduleRepo(t *testing.T, withB bool) *e2eRepo {
+	t.Helper()
+	repo := newE2ERepo(t)
+	repo.write(".gitignore", ".agentwiki/\n")
+	repo.write("a/a.go", moduleA)
+	if withB {
+		repo.write("b/b.go", moduleB)
+	}
+	repo.commit("module fixture")
+	repo.mustRun("init")
+	repo.mustRun("generate", "--harness", "none")
+	return repo
+}
+
+func TestE2EManagedModuleUpdateRefusesUnmanagedPages(t *testing.T) {
+	for _, args := range [][]string{{"generate", "--no-scan"}, {"update"}} {
+		for _, file := range []string{"modules/notes.md", "modules/b.md"} {
+			t.Run(args[0]+"/"+file, func(t *testing.T) {
+				repo := moduleRepo(t, false)
+				repo.write(".agentwiki/wiki/"+file, "# A handwritten page\n")
+				repo.write("b/b.go", moduleB)
+				if args[0] == "generate" {
+					repo.mustRun("scan")
+				}
+				baseDir := filepath.Join(repo.root, ".agentwiki")
+				before := snapshotTree(t, baseDir)
+				_, stderr, code := repo.run(args...)
+				if code != 1 || !strings.Contains(stderr, "unmanaged") || !strings.Contains(stderr, file) {
+					t.Errorf("Run(%v) code=%d stderr=%q, want named unmanaged page conflict", args, code, stderr)
+				}
+				if after := snapshotTree(t, baseDir); !treeEqual(before, after) {
+					t.Error("module conflict changed AgentWiki artifacts")
+				}
+			})
+		}
+	}
+}
+
+func TestE2EModuleUpdateKeepsUnchangedDependencyCurrent(t *testing.T) {
+	repo := moduleRepo(t, true)
+	repo.write("a/a.go", moduleA+"\nfunc Added() {}\n")
+	stdout, _ := repo.mustRun("update", "--json")
+	var result wiki.UpdateResult
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(result.ChangedPages, "modules/a.md") || slices.Contains(result.EvaluatedPages, "modules/b.md") {
+		t.Fatalf("update result = %+v, want a changed and b unevaluated", result)
+	}
+	stdout, _ = repo.mustRun("update", "--plan", "--json")
+	var plan update.Plan
+	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if !plan.AlreadyCurrent || len(plan.Pages) != 0 {
+		t.Fatalf("second plan = %+v, want already current", plan.Pages)
+	}
+}
+
+func TestE2EModuleUpdateRecoveryPlansNewModuleAndProtectsConflicts(t *testing.T) {
+	repo := moduleRepo(t, false)
+	baseDir := filepath.Join(repo.root, ".agentwiki")
+	if err := os.Remove(filepath.Join(baseDir, update.DependenciesFileName)); err != nil {
+		t.Fatal(err)
+	}
+	repo.write("b/b.go", moduleB)
+	stdout, _ := repo.mustRun("update", "--plan", "--json")
+	var plan update.Plan
+	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if !planPageHasReason(plan, "modules/b.md", "missing_dependency_metadata", "modules/b.md") {
+		t.Errorf("recovery plan = %+v, want new module b", plan.Pages)
+	}
+	repo.write(".agentwiki/wiki/modules/b.md", "# A handwritten page\n")
+	before := snapshotTree(t, baseDir)
+	_, stderr, code := repo.run("update")
+	if code != 1 || !strings.Contains(stderr, "unmanaged") || !strings.Contains(stderr, "modules/b.md") {
+		t.Errorf("Run(update) code=%d stderr=%q, want named unmanaged page conflict", code, stderr)
+	}
+	if after := snapshotTree(t, baseDir); !treeEqual(before, after) {
+		t.Error("recovery conflict changed AgentWiki artifacts")
+	}
+	if err := os.Remove(filepath.Join(baseDir, "wiki", "modules", "b.md")); err != nil {
+		t.Fatal(err)
+	}
+	repo.mustRun("update")
+	repo.mustRun("verify", "--strict")
+}
+
+func TestE2EModuleUpdateReflectsRenderingConfig(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		before  string
+		after   string
+		check   string
+		present bool
+		writes  []string
+	}{
+		{name: "threshold expansion", before: "  min_symbols: 5", after: "  min_symbols: 6", check: "modules/a.md", writes: []string{"index.md"}},
+		{name: "unexported symbols", before: "  include_unexported: false", after: "  include_unexported: true", check: "Unexported symbols (1)", present: true, writes: []string{"modules/a.md"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo := moduleRepo(t, true)
+			const configPath = ".agentwiki/config.yaml"
+			cfg := repo.read(configPath)
+			if !strings.Contains(cfg, test.before) {
+				t.Fatalf("fixture config lacks %q", test.before)
+			}
+			repo.write(configPath, strings.Replace(cfg, test.before, test.after, 1))
+			stdout, _ := repo.mustRun("update", "--json")
+			var result wiki.UpdateResult
+			if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(result.ChangedPages, test.writes) {
+				t.Fatalf("changed pages = %v, want %v", result.ChangedPages, test.writes)
+			}
+			page := ".agentwiki/wiki/index.md"
+			if test.present {
+				page = ".agentwiki/wiki/modules/a.md"
+			}
+			if got := strings.Contains(repo.read(page), test.check); got != test.present {
+				t.Fatalf("%s contains %q = %t, want %t", page, test.check, got, test.present)
+			}
+			stdout, _ = repo.mustRun("update", "--plan")
+			if !strings.Contains(stdout, "already current") {
+				t.Fatalf("plan after config update = %q", stdout)
+			}
+			repo.mustRun("verify", "--strict")
+		})
+	}
+}
+
+func TestE2EModuleUpdateTracksAnImportIntoAFoldedDirectory(t *testing.T) {
+	repo := newE2ERepo(t)
+	repo.write(".gitignore", ".agentwiki/\n")
+	repo.write("go.mod", "module example.com/wiki-fixture\n")
+	repo.write("a/a.go", moduleA)
+	repo.write("a/sub/sub.go", "package sub\n\nfunc One() {}\nfunc Two() {}\nfunc Three() {}\nfunc Four() {}\n")
+	repo.write("b/b.go", strings.Replace(moduleB, "package b\n", `package b
+
+import (
+	_ "example.com/wiki-fixture/a"
+	_ "example.com/wiki-fixture/a/sub"
+)
+`, 1))
+	repo.commit("folded module fixture")
+	repo.mustRun("init")
+	const cfgPath = ".agentwiki/config.yaml"
+	cfg := strings.Replace(repo.read(cfgPath), "  max_pages: 40", "  max_pages: 2", 1)
+	repo.write(cfgPath, cfg)
+	repo.mustRun("generate", "--harness", "none")
+	const page = ".agentwiki/wiki/modules/b.md"
+	const childImport = "example.com/wiki-fixture/a/sub"
+	if content := repo.read(page); !strings.Contains(content, "[a](a.md)") || !strings.Contains(content, childImport) {
+		t.Fatalf("initial b page should list an internal import of a and an external import of %s", childImport)
+	}
+	repo.write(cfgPath, strings.Replace(cfg, "  min_symbols: 5", "  min_symbols: 4", 1))
+	stdout, _ := repo.mustRun("update", "--plan", "--json")
+	var plan update.Plan
+	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if !planPageHasReason(plan, "modules/b.md", "import_edges_changed", "b") {
+		t.Fatalf("plan pages = %+v, want b's import change", plan.Pages)
+	}
+	repo.mustRun("update")
+	if content := repo.read(page); !strings.Contains(content, "[a](a.md)") || strings.Contains(content, childImport) {
+		t.Fatalf("updated b page should list only the internal import of a")
+	}
+	repo.mustRun("verify", "--strict")
+}
+
+func TestE2EModuleIndexRefreshesAfterGitOnlyHeadChange(t *testing.T) {
+	repo := moduleRepo(t, true)
+	repo.git("commit", "--allow-empty", "-m", "advance source head")
+	stdout, _ := repo.mustRun("update", "--plan", "--json")
+	var plan update.Plan
+	if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.BaseHead == "" || plan.CurrentHead == "" || plan.BaseHead == plan.CurrentHead || len(plan.ChangedFiles) != 0 {
+		t.Fatalf("plan reports heads %q -> %q and changed files %v, want only a source head change", plan.BaseHead, plan.CurrentHead, plan.ChangedFiles)
+	}
+	if !planPageHasReason(plan, wiki.IndexPage, "index_input_hash_changed", "git") {
+		t.Errorf("plan pages = %+v, want the wiki index to track Git", plan.Pages)
+	}
+	repo.mustRun("update")
+	page := repo.read(".agentwiki/wiki/index.md")
+	if !strings.Contains(page, "- Source head: `"+plan.CurrentHead+"`") {
+		t.Errorf("wiki index footer does not show the new source head %s", plan.CurrentHead)
+	}
+	stdout, _ = repo.mustRun("update", "--plan")
+	if !strings.Contains(stdout, "already current") {
+		t.Fatalf("plan after updating source head = %q", stdout)
+	}
+}
+
+func TestE2EModuleIndexRefreshesLegacySourceHeadFooter(t *testing.T) {
+	repo := moduleRepo(t, true)
+	baseDir := filepath.Join(repo.root, ".agentwiki")
+	dependencies, err := update.LoadDependencies(baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const page = ".agentwiki/wiki/index.md"
+	current := repo.read(page)
+	for i := range dependencies.Pages {
+		dependency := &dependencies.Pages[i]
+		if dependency.Page != wiki.IndexPage {
+			continue
+		}
+		// Reproduce an older update that advanced dependency metadata but
+		// left the source head footer stale on disk.
+		stale := strings.Replace(current, "- Source head: `"+dependency.SourceHead+"`", "- Source head: `obsolete`", 1)
+		if stale == current {
+			t.Fatal("expected initial source head footer")
+		}
+		repo.write(page, stale)
+		dependency.Generator = "index/v1"
+		dependency.IndexInputs = slices.DeleteFunc(dependency.IndexInputs, func(input string) bool { return input == "git" })
+		dependency.OutputHash = update.HashBytes([]byte(stale))
+	}
+	if err := update.WriteDependencies(baseDir, dependencies); err != nil {
+		t.Fatal(err)
+	}
+	repo.mustRun("update")
+	if got := repo.read(page); got != current {
+		t.Fatal("wiki index footer was not refreshed")
 	}
 }
 

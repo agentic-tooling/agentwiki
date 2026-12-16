@@ -133,9 +133,10 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	planOptions := update.PlanOptions{
 		Previous:          previous,
 		Current:           current,
-		CurrentGenerators: wiki.GeneratorVersions(),
+		CurrentGenerators: wiki.GeneratorVersions([]index.Snapshot{previous.Snapshot(), current}, cfg),
 		CurrentHarness:    cfg.Harness,
 		CurrentModel:      cfg.Model,
+		ModuleOptions:     wiki.ModuleOptions(cfg),
 	}
 	if dependencyErr == nil {
 		planOptions.Dependencies = dependencies.Pages
@@ -287,9 +288,6 @@ func applySuccessfulStateFallback(baseDir string, dependencies update.Dependency
 	pages, err := existingGeneratedPages(baseDir, options.CurrentGenerators)
 	if err != nil {
 		return err
-	}
-	if len(pages) == 0 {
-		return fmt.Errorf("%s and no generated pages are available for recovery", reason)
 	}
 	options.FallbackPages = pages
 	options.FallbackReason = reason

@@ -62,6 +62,13 @@ type Finding struct {
 // `file:start-end` span is not re-parsed as a separate range citation.
 var symbolCitationRE = regexp.MustCompile("`([^`]+)`\\s+—\\s+`([^`]+)`.*\\(`([^`]+):(\\d+)-(\\d+)`\\)")
 
+// markdownLinkRE matches an inline Markdown link target. Only targets ending in
+// .md are checked; links to source files are left to the citation grammar.
+var markdownLinkRE = regexp.MustCompile(`\[[^\]]*\]\(([^()\s]+)\)`)
+
+// indexPage mirrors update.IndexPage, which verify cannot import.
+const indexPage = "index.md"
+
 // Run verifies that every citation in the wiki markdown resolves against the
 // index snapshot. It is a pure function of two inputs: the loaded index
 // (for example, .agentwiki/index/*) and the generated wiki Markdown pages.
@@ -125,6 +132,10 @@ func VerifyPages(wikiDir string, idx index.Loaded, contents map[string][]byte) R
 
 	files := fileRecords(idx.Files)
 	symbols := symbolRecords(idx.Symbols)
+	known := make(map[string]struct{}, len(pages))
+	for _, page := range pages {
+		known[page] = struct{}{}
+	}
 	for _, page := range pages {
 		content := contents[page]
 		citations := ParseMarkdown(page, content)
@@ -132,9 +143,86 @@ func VerifyPages(wikiDir string, idx index.Loaded, contents map[string][]byte) R
 		for _, citation := range citations {
 			report.checkCitation(citation, files, symbols)
 		}
+		report.checkLinks(page, content, known)
 	}
+	report.checkModuleIndex(pages, contents)
 	report.OK = len(report.Errors) == 0
 	return report
+}
+
+// wikiOwnedPages are the fixed page paths the generator can produce. Together
+// with modules/*.md they bound what checkLinks may report.
+var wikiOwnedPages = map[string]struct{}{
+	indexPage:         {},
+	"quickstart.md":   {},
+	"source-map.md":   {},
+	"architecture.md": {},
+}
+
+// checkLinks reports wiki-internal Markdown links that do not resolve to a
+// generated page. Targets are resolved against the linking page's directory.
+// Only targets the generator could own are checked: a page embeds README prose
+// verbatim, and those links point at repo files verify knows nothing about.
+func (report *Report) checkLinks(page string, content []byte, known map[string]struct{}) {
+	for i, line := range bytes.Split(content, []byte("\n")) {
+		for _, match := range markdownLinkRE.FindAllSubmatch(line, -1) {
+			target, _, _ := strings.Cut(string(match[1]), "#")
+			if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "/") {
+				continue
+			}
+			if !strings.EqualFold(path.Ext(target), ".md") {
+				continue
+			}
+			resolved := path.Clean(path.Join(path.Dir(page), target))
+			if _, ok := known[resolved]; ok {
+				continue
+			}
+			if _, owned := wikiOwnedPages[resolved]; !owned && !strings.HasPrefix(resolved, "modules/") {
+				continue
+			}
+			report.Errors = append(report.Errors, Finding{
+				Page: page, Line: i + 1, File: target, Severity: "error", Code: "link_unresolved",
+				Message: "wiki-internal link does not resolve to a generated page",
+			})
+		}
+	}
+}
+
+// checkModuleIndex proves modules/ and index.md agree. The other direction — a
+// module listed in index.md with no page — is already reported as
+// link_unresolved.
+func (report *Report) checkModuleIndex(pages []string, contents map[string][]byte) {
+	var modulePages []string
+	for _, page := range pages {
+		if strings.HasPrefix(page, "modules/") {
+			modulePages = append(modulePages, page)
+		}
+	}
+	if len(modulePages) == 0 {
+		return
+	}
+	indexContent, ok := contents[indexPage]
+	if !ok {
+		report.Errors = append(report.Errors, Finding{
+			Page: modulePages[0], Line: 1, File: indexPage, Severity: "error", Code: "module_index_mismatch",
+			Message: "module pages exist but index.md is missing",
+		})
+		return
+	}
+	listed := make(map[string]struct{})
+	for _, match := range markdownLinkRE.FindAllSubmatch(indexContent, -1) {
+		target, _, _ := strings.Cut(string(match[1]), "#")
+		listed[path.Clean(target)] = struct{}{}
+	}
+	for _, page := range modulePages {
+		if _, ok := listed[page]; ok {
+			continue
+		}
+		report.Errors = append(report.Errors, Finding{
+			Page: page, Line: 1, File: page, Severity: "error", Code: "module_index_mismatch",
+			Message: "module page is not listed in index.md",
+		})
+	}
 }
 
 // ParseMarkdown extracts citations from a wiki page. Two forms are recognized:

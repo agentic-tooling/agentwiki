@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-tooling/agentwiki/internal/config"
 	"github.com/agentic-tooling/agentwiki/internal/index"
 	"github.com/agentic-tooling/agentwiki/internal/scanner"
 	"github.com/agentic-tooling/agentwiki/internal/update"
@@ -62,7 +63,7 @@ func TestApplyUpdateCommitsDeterministicPagesAndBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.IndexHash != plan.IndexHashAfter || state.UpdatedAt != now.Format(time.RFC3339) || len(state.PageOutputs) != 2 {
+	if state.IndexHash != plan.IndexHashAfter || state.UpdatedAt != now.Format(time.RFC3339) || len(state.PageOutputs) != 3 {
 		t.Fatalf("successful state = %#v", state)
 	}
 	report, err := verify.Run(verify.Options{Root: root, Config: cfg})
@@ -450,7 +451,7 @@ func buildTestPlan(t *testing.T, baseDir string, previous index.Loaded, current 
 		outputs[dependency.Page] = update.HashBytes(content)
 	}
 	plan, err := update.BuildPlan(update.PlanOptions{
-		Previous: previous, Current: current, Dependencies: dependencies.Pages, CurrentGenerators: GeneratorVersions(),
+		Previous: previous, Current: current, Dependencies: dependencies.Pages, CurrentGenerators: GeneratorVersions([]index.Snapshot{previous.Snapshot(), current}, config.Default()), ModuleOptions: ModuleOptions(config.Default()),
 		CurrentHarness: harnessName, CurrentPageOutputs: outputs,
 	})
 	if err != nil {
