@@ -15,6 +15,7 @@ agentwiki project add  [--docs DIR] ID
 agentwiki project show [--docs DIR] ID
 agentwiki project collect [--docs DIR] ID|PATH/TO/project.yaml
 agentwiki project verify [--docs DIR] [--draft RUN] [--live] [--json] ID
+agentwiki project export --docs DIR --output FILE.docx [--reference FILE.docx] ID
 `
 
 func runProject(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -36,6 +37,8 @@ func runProject(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	case "add", "show":
 	case "collect", "verify":
 		return runProjectEvidence(ctx, command, args[1:], stdout, stderr)
+	case "export":
+		return runProjectExport(ctx, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "project: unknown command %q\n\n%s", command, projectUsage)
 		return 2

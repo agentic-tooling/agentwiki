@@ -24,6 +24,8 @@ from the wiki and index before broad source exploration.
   harnesses, updates, verification, and configuration.
 - [Shared Project Documentation](docs/project-documentation.md) - catalog
   and review projects that span one or more source repositories.
+- [Word Export](docs/docx-export.md) - export approved project reviews from a
+  documentation-only checkout.
 - [Releases](docs/releases.md) - verified downloads, release automation,
   recovery, and exact container tags.
 - [Development](docs/development.md) - local builds, Just recipes, versioning,
