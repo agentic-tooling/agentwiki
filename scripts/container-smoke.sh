@@ -65,7 +65,7 @@ init_fixture() {
 	cat >"$fixture/go.mod" <<'EOF'
 module example.com/fixture
 
-go 1.25.0
+go 1.27.5
 EOF
 	mkdir -p "$fixture/cmd/fixture"
 	cat >"$fixture/cmd/fixture/main.go" <<'EOF'
