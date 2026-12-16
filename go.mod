@@ -1,6 +1,6 @@
 module github.com/agentic-tooling/agentwiki
 
-go 1.25.0
+go 1.27.5
 
 require (
 	github.com/tree-sitter/go-tree-sitter v0.25.0

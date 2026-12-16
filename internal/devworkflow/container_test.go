@@ -5,7 +5,58 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
+
+const goToolchainVersion = "1.27.5"
+
+func TestGoToolchainContract(t *testing.T) {
+	module, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !linePresent(string(module), "go "+goToolchainVersion) {
+		t.Fatalf("go.mod must require Go %s", goToolchainVersion)
+	}
+}
+
+func TestGoWorkflowsUseModuleVersion(t *testing.T) {
+	for _, name := range []string{"native-artifacts.yml", "pr-title.yml", "quality.yml", "release.yml"} {
+		t.Run(name, func(t *testing.T) {
+			content, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var workflow struct {
+				Jobs map[string]struct {
+					Steps []struct {
+						Uses string
+						With map[string]any
+					}
+				}
+			}
+			if err := yaml.Unmarshal(content, &workflow); err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for job, definition := range workflow.Jobs {
+				for _, step := range definition.Steps {
+					if !strings.HasPrefix(step.Uses, "actions/setup-go@") {
+						continue
+					}
+					found = true
+					if _, overridden := step.With["go-version"]; overridden || step.With["go-version-file"] != "go.mod" {
+						t.Errorf("job %s must select the Go toolchain from go.mod", job)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("workflow is missing actions/setup-go")
+			}
+		})
+	}
+}
 
 func TestDockerfileContract(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile"))
@@ -14,7 +65,7 @@ func TestDockerfileContract(t *testing.T) {
 	}
 	text := string(content)
 	for _, want := range []string{
-		"FROM golang:1.25.12-bookworm AS builder",
+		"FROM golang:" + goToolchainVersion + "-bookworm AS builder",
 		"FROM debian:12.14-slim AS runtime",
 		"WORKDIR /src",
 		"COPY go.mod go.sum ./",
@@ -45,7 +96,7 @@ func TestDockerfileContract(t *testing.T) {
 			t.Fatalf("Dockerfile missing %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, ":latest") || strings.Contains(text, "golang:1.25-bookworm") || strings.Contains(text, "debian:12-slim") {
+	if strings.Contains(text, ":latest") || strings.Contains(text, "golang:1.27-bookworm") || strings.Contains(text, "debian:12-slim") {
 		t.Fatalf("Dockerfile must use exact patch-level tags:\n%s", text)
 	}
 	if strings.Contains(text, "claude") || strings.Contains(text, "codex ") || strings.Contains(text, "opencode") {
@@ -107,6 +158,7 @@ func TestContainerSmokeScriptContract(t *testing.T) {
 	for _, want := range []string{
 		"#!/bin/sh",
 		"set -eu",
+		"go " + goToolchainVersion,
 		"mktemp -d",
 		"trap 'rm -rf \"$tmp\"'",
 		"docker image inspect -f '{{.Config.User}}'",
