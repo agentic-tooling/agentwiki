@@ -56,6 +56,27 @@ func TestGenerateReview_OfflinePreservesHumanAndDiagramRegions(t *testing.T) {
 	}
 }
 
+func TestOfflineReview_AttributesRolesToManifest(t *testing.T) {
+	w := reviewFixture(t)
+	bundle, err := w.LoadEvidence("invoices", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A recorded file can support a different claim, such as a transfer.
+	// Its position in the snapshot says nothing about a component's role.
+	body := renderReviewBody(bundle, offlineReview(bundle))
+	_, after, ok := strings.Cut(body, "## Components\n")
+	roles, walkthrough, end := strings.Cut(after, "## Request walkthrough\n")
+	if !ok || !end || strings.Count(roles, "[project manifest](project.yaml)") != 2 ||
+		!strings.Contains(roles, "Accepts invoices") || !strings.Contains(roles, "Delivers invoices") ||
+		strings.Contains(roles, "main.go:3-5") {
+		t.Fatalf("expected both declared roles to cite their manifest: %s", roles)
+	}
+	if !strings.Contains(walkthrough, "`api:main.go:3-5`") || !strings.Contains(walkthrough, "`worker:main.go:3-5`") {
+		t.Fatal("the walkthrough must retain explicitly selected source citations")
+	}
+}
+
 func TestGenerateReview_PreviewMatchesIsolatedHarnessInput(t *testing.T) {
 	w := reviewFixture(t)
 	var prompt, tempDir string

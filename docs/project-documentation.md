@@ -163,6 +163,8 @@ agentwiki project generate --draft COLLECTION_RUN invoicing
 The outline uses attributed owner statements, declared component roles, and
 approved connections. It includes a numbered walkthrough, a revision appendix,
 and open questions for missing purpose, data, or deployment details.
+Each component role links to its definition in `project.yaml`. The walkthrough
+uses the source ranges or owner statements selected for each connection.
 
 To draft prose with an installed harness, preview the exact prompt first. The
 preview makes no harness request. Select `claude`, `codex`, or `opencode`

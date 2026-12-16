@@ -12,8 +12,9 @@ const (
 )
 
 type reviewClaim struct {
-	Text     string   `json:"text"`
-	Evidence []string `json:"evidence"`
+	Text         string   `json:"text"`
+	Evidence     []string `json:"evidence"`
+	fromManifest bool
 }
 
 type reviewContent struct {
@@ -62,15 +63,12 @@ func offlineReview(bundle EvidenceBundle) reviewContent {
 		if strings.TrimSpace(repo.Role) == "" || !packetText(repo.Role) {
 			continue
 		}
-		claim := reviewClaim{Text: fmt.Sprintf("The project manifest assigns %s this role: %s", repo.ID, repo.Role)}
-		for _, recorded := range bundle.Snapshot.Repositories {
-			if recorded.ID == repo.ID && len(recorded.Files) != 0 {
-				file := recorded.Files[0]
-				claim.Evidence = []string{fileReference(repo.ID, file.Path, file.Ranges[0])}
-				break
-			}
-		}
-		content.Components = append(content.Components, claim)
+		// A repository's first recorded range can refer to an unrelated claim.
+		// The approved manifest is the source of its declared role.
+		content.Components = append(content.Components, reviewClaim{
+			Text:         repo.ID + " — " + repo.Role,
+			fromManifest: true,
+		})
 	}
 	for _, connection := range bundle.Manifest.Connections {
 		if !packetText(connection.Action) {
@@ -119,6 +117,9 @@ func renderReviewBody(bundle EvidenceBundle, content reviewContent) string {
 				fmt.Fprintf(&b, "%d. ", j+1)
 			}
 			b.WriteString(reviewText(claim.Text))
+			if claim.fromManifest {
+				b.WriteString(" ([project manifest](project.yaml))")
+			}
 			if len(claim.Evidence) != 0 {
 				b.WriteString(" (")
 				for k, citation := range claim.Evidence {
