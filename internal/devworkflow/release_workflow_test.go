@@ -20,11 +20,16 @@ func TestPRTitleWorkflowContract(t *testing.T) {
 		"permissions:\n  contents: read",
 		"runs-on: ubuntu-latest",
 		"uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1",
+		"fetch-depth: 0",
 		"persist-credentials: false",
 		"uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0",
 		"go-version-file: go.mod",
 		"PR_TITLE: ${{ github.event.pull_request.title }}",
 		"printf '%s\\n' \"$PR_TITLE\" | go run ./scripts/release-policy validate-subject --pr-title",
+		"PR_BASE: ${{ github.event.pull_request.base.sha }}",
+		"PR_HEAD: ${{ github.event.pull_request.head.sha }}",
+		"set -euo pipefail",
+		"git log -z --format='%H%x00%s' --no-merges \"$PR_BASE..$PR_HEAD\" -- | go run ./scripts/release-policy validate-history",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("PR title workflow missing %q:\n%s", want, text)
@@ -164,7 +169,7 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		"release_remote=\"https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git\"",
 		"git fetch --force --tags \"$release_remote\" '+refs/tags/*:refs/tags/*'",
 		"tag=\"v0.0.1\"",
-		"git log --format=%s --no-merges \"$latest..HEAD\" | go run ./scripts/release-policy next-version --latest \"$latest\"",
+		"git log -z --format='%H%x00%s' --no-merges \"$latest..HEAD\" -- | go run ./scripts/release-policy next-version --latest \"$latest\" --git-log",
 		"release_needed=false",
 		"go run ./scripts/release-policy validate-tag \"$tag\"",
 		"git cat-file -e \"$tag^{tag}\"",
