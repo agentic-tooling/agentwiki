@@ -77,6 +77,11 @@ The native archives contain exactly the binary, `LICENSE`, and `INSTALL.md`.
 The checksum manifest covers all archives plus `install.sh`, with sorted plain
 filenames and lowercase SHA-256 hex.
 
+Actions keeps temporary archives and checksums for two days on pull requests
+and seven days on release and manual runs. These retention periods apply to
+new workflow uploads only. Published GitHub Release assets stay available
+after the temporary copies expire.
+
 ## Native Build Matrix
 
 AgentWiki uses tree-sitter grammars through CGO, so release binaries are built
