@@ -7,7 +7,7 @@ use a direct model API key.
 
 ## Requirements
 
-- Go 1.25 or newer
+- Go 1.27.5 or newer for building from source
 - Git
 - A C compiler and working CGO toolchain for the tree-sitter grammars
 - Optionally, an installed and authenticated `claude`, `codex`, or `opencode`
