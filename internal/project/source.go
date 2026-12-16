@@ -17,7 +17,14 @@ import (
 )
 
 type SourceOptions struct {
-	LoadConfig func(string) (config.Config, error)
+	LoadConfig    func(string) (config.Config, error)
+	FromCheckouts bool
+}
+
+type sourceIndex struct {
+	hash    string
+	files   []index.FileRecord
+	symbols []index.SymbolRecord
 }
 
 type sourceBinding struct {
@@ -75,7 +82,7 @@ func (w *Workspace) resolveSource(binding string, used []sourceBinding) (sourceB
 	}
 	checkout, err := canonicalDir(binding)
 	if err != nil {
-		return sourceBinding{}, fmt.Errorf("checkout unavailable: %w", err)
+		return sourceBinding{}, errors.New("bound checkout is unavailable. Check the path in bindings.yaml")
 	}
 	docs, err := w.root.Stat(".")
 	if err != nil {
@@ -116,74 +123,117 @@ func containsDir(parent, child string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func readSource(ctx context.Context, checkout sourceBinding, spec Repository, files map[string][]LineRange, options SourceOptions) (_ index.Loaded, err error) {
+func readSource(ctx context.Context, checkout sourceBinding, spec Repository, files map[string][]LineRange, options SourceOptions) (_ sourceIndex, err error) {
 	source, err := Open(checkout.path)
 	if err != nil {
-		return index.Loaded{}, err
+		return sourceIndex{}, errors.New("binding must point to the root of a readable Git worktree")
 	}
 	defer func() { err = errors.Join(err, source.Close()) }()
-	if err := checkSourceConfigPaths(source.root); err != nil {
-		return index.Loaded{}, err
-	}
-	if options.LoadConfig == nil {
-		return index.Loaded{}, errors.New("source configuration loader is required")
-	}
-	cfg, err := options.LoadConfig(checkout.path)
-	if err != nil {
-		return index.Loaded{}, err
-	}
 	ctx = gitevidence.WithIsolatedEnvironment(ctx)
 	if err := checkCheckout(ctx, checkout.path, spec.Revision()); err != nil {
-		return index.Loaded{}, err
+		return sourceIndex{}, err
 	}
-	baseDir := filepath.Join(checkout.path, filepath.FromSlash(cfg.WikiDir))
-	previous, err := index.Load(baseDir)
-	if err != nil {
-		return index.Loaded{}, fmt.Errorf("load persisted index: %w. Run agentwiki scan in this checkout", err)
+	cfg := config.Default()
+	var previous index.Loaded
+	if !options.FromCheckouts {
+		cfg, previous, err = loadPersistedSource(source, checkout.path, options)
+		if err != nil {
+			return sourceIndex{}, err
+		}
 	}
 	current, err := scanner.Collect(ctx, scanner.Options{
 		Root: checkout.path, Config: cfg,
 		OpenFile: func(name string) (*os.File, error) {
-			rel, err := filepath.Rel(checkout.path, name)
-			if err != nil {
-				return nil, err
-			}
-			if err := sourcePath(filepath.ToSlash(rel)); err != nil {
-				return nil, err
-			}
-			info, err := source.root.Lstat(rel)
-			if err != nil {
-				return nil, err
-			}
-			if !info.Mode().IsRegular() {
-				return nil, fs.ErrPermission
-			}
-			return source.root.Open(rel)
+			return openSourceFile(source.root, checkout.path, name)
 		},
 	})
 	if err != nil {
-		return index.Loaded{}, err
+		if ctx.Err() != nil {
+			return sourceIndex{}, ctx.Err()
+		}
+		return sourceIndex{}, errors.New("could not read the source checkout during the scan")
 	}
 	if err := ctx.Err(); err != nil {
-		return index.Loaded{}, err
+		return sourceIndex{}, err
 	}
 	if err := checkScanErrors(current.Errors, files); err != nil {
-		return index.Loaded{}, err
+		return sourceIndex{}, err
 	}
-	plan, err := update.BuildPlan(update.PlanOptions{Previous: previous, Current: current})
-	if err != nil {
-		return index.Loaded{}, fmt.Errorf("validate persisted index: %w. Run agentwiki scan in this checkout", err)
+	var scanned sourceIndex
+	if options.FromCheckouts {
+		git, ok := current.Git.(gitevidence.Evidence)
+		if !ok || git.Head != spec.Revision() || git.Dirty {
+			return sourceIndex{}, errors.New("checkout changed during the source scan")
+		}
+		hash, err := index.SnapshotHash(current)
+		if err != nil {
+			return sourceIndex{}, fmt.Errorf("hash source index: %w", err)
+		}
+		scanned = sourceIndex{hash: hash, files: current.Files, symbols: current.Symbols}
+	} else {
+		plan, err := update.BuildPlan(update.PlanOptions{Previous: previous, Current: current})
+		if err != nil {
+			return sourceIndex{}, fmt.Errorf("validate persisted index: %w. Run agentwiki scan in this checkout", err)
+		}
+		if plan.BaseHead != spec.Revision() || plan.CurrentHead != spec.Revision() || len(plan.Changes) != 0 {
+			return sourceIndex{}, errors.New("source index is stale or unsafe to read. Run agentwiki scan in this checkout and check its exclusions")
+		}
+		scanned = sourceIndex{hash: previous.State.IndexHash, files: previous.Files, symbols: previous.Symbols}
 	}
-	if plan.BaseHead != spec.Revision() || plan.CurrentHead != spec.Revision() || len(plan.Changes) != 0 {
-		return index.Loaded{}, errors.New("source index is stale or unsafe to read. Run agentwiki scan in this checkout and check its exclusions")
-	}
-	if err := checkPinnedFiles(ctx, checkout.path, spec.Revision(), previous.Files, files); err != nil {
-		return index.Loaded{}, err
+	if err := checkPinnedFiles(ctx, checkout.path, spec.Revision(), scanned.files, files); err != nil {
+		return sourceIndex{}, err
 	}
 	if err := checkCheckout(ctx, checkout.path, spec.Revision()); err != nil {
-		return index.Loaded{}, err
+		return sourceIndex{}, err
 	}
-	return previous, nil
+	return scanned, nil
+}
+
+func loadPersistedSource(source *Workspace, path string, options SourceOptions) (config.Config, index.Loaded, error) {
+	if err := checkSourceConfigPaths(source.root); err != nil {
+		return config.Config{}, index.Loaded{}, err
+	}
+	if options.LoadConfig == nil {
+		return config.Config{}, index.Loaded{}, errors.New("source configuration loader is required")
+	}
+	cfg, err := options.LoadConfig(path)
+	if err != nil {
+		return config.Config{}, index.Loaded{}, err
+	}
+	previous, err := index.Load(filepath.Join(path, filepath.FromSlash(cfg.WikiDir)))
+	if err != nil {
+		return config.Config{}, index.Loaded{}, fmt.Errorf("load persisted index: %w. Run agentwiki scan in this checkout", err)
+	}
+	return cfg, previous, nil
+}
+
+func openSourceFile(root *os.Root, checkout, name string) (*os.File, error) {
+	rel, err := filepath.Rel(checkout, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := sourcePath(filepath.ToSlash(rel)); err != nil {
+		return nil, err
+	}
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fs.ErrPermission
+	}
+	file, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	if !os.SameFile(info, opened) {
+		return nil, errors.Join(fs.ErrPermission, file.Close())
+	}
+	return file, nil
 }
 
 func checkScanErrors(scanErrors []index.IndexError, selected map[string][]LineRange) error {

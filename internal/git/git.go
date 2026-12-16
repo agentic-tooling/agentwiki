@@ -194,7 +194,7 @@ func readCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
 				cmd.Env = append(cmd.Env, variable)
 			}
 		}
-		cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
+		cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
 	}
 	return cmd
 }

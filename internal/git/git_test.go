@@ -5,8 +5,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+func TestReadCommand_IsolatedCheckoutDisablesOptionalLocks(t *testing.T) {
+	t.Setenv("GIT_OPTIONAL_LOCKS", "1")
+	t.Setenv("GIT_DIR", "unrelated-fixture")
+	cmd := readCommand(WithIsolatedEnvironment(context.Background()), t.TempDir(), "status")
+	if !slices.Contains(cmd.Env, "GIT_OPTIONAL_LOCKS=0") || slices.Contains(cmd.Env, "GIT_OPTIONAL_LOCKS=1") || slices.Contains(cmd.Env, "GIT_DIR=unrelated-fixture") {
+		t.Fatal("isolated source commands did not disable optional locks or retained an inherited Git override")
+	}
+}
 
 func TestCollectExcludesCustomLocationStatePointer(t *testing.T) {
 	root := t.TempDir()
