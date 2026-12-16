@@ -22,6 +22,8 @@ from the wiki and index before broad source exploration.
 
 - [Using AgentWiki](docs/usage.md) - installation, first-run workflows,
   harnesses, updates, verification, and configuration.
+- [Shared Project Documentation](docs/project-documentation.md) - catalog
+  and review projects that span one or more source repositories.
 - [Releases](docs/releases.md) - verified downloads, release automation,
   recovery, and exact container tags.
 - [Development](docs/development.md) - local builds, Just recipes, versioning,

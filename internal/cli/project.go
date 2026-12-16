@@ -1,0 +1,76 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+
+	"github.com/agentic-tooling/agentwiki/internal/project"
+)
+
+const projectUsage = `agentwiki project init [--docs DIR]
+agentwiki project add  [--docs DIR] ID
+agentwiki project show [--docs DIR] ID
+`
+
+func runProject(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, projectUsage)
+		return 2
+	}
+	command := args[0]
+	wantArgs := 1
+	switch command {
+	case "help", "--help", "-h":
+		if _, err := fmt.Fprint(stdout, projectUsage); err != nil {
+			fmt.Fprintf(stderr, "project help: %v\n", err)
+			return 1
+		}
+		return 0
+	case "init":
+		wantArgs = 0
+	case "add", "show":
+	default:
+		fmt.Fprintf(stderr, "project: unknown command %q\n\n%s", command, projectUsage)
+		return 2
+	}
+	flags := flag.NewFlagSet("project "+command, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	docs := flags.String("docs", ".", "documentation repository root")
+	if err := flags.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() != wantArgs {
+		fmt.Fprintf(stderr, "project %s: expected %d positional arguments\n\n%s", command, wantArgs, projectUsage)
+		return 2
+	}
+	workspace, err := project.Open(*docs)
+	if err != nil {
+		fmt.Fprintf(stderr, "project %s: %v\n", command, err)
+		return 1
+	}
+	var output string
+	switch command {
+	case "init":
+		err = workspace.Init()
+		output = "Project catalog ready in README.md\n"
+	case "add":
+		err = workspace.Add(flags.Arg(0))
+		output = fmt.Sprintf("Added projects/%s/review.md\n", flags.Arg(0))
+	case "show":
+		output, err = workspace.ReadReview(flags.Arg(0))
+	}
+	err = errors.Join(err, workspace.Close())
+	if err == nil {
+		_, err = fmt.Fprint(stdout, output)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "project %s: %v\n", command, err)
+		return 1
+	}
+	return 0
+}
