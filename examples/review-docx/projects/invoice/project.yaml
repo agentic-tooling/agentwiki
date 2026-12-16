@@ -1,0 +1,22 @@
+version: 1
+project: Invoice processing
+repositories:
+  - id: api
+    revision_url: https://example.invalid/invoice-api/tree/1111111111111111111111111111111111111111
+    role: Accepts invoice submissions
+  - id: worker
+    revision_url: https://example.invalid/invoice-worker/tree/2222222222222222222222222222222222222222
+    role: Validates invoices and records processing outcomes
+resources:
+  - id: queue
+    label: Invoice queue
+connections:
+  - from: api
+    to: queue
+    action: Publishes invoice ID
+    evidence: ["api:publish.go:18-26"]
+  - from: queue
+    to: worker
+    action: Delivers invoice ID
+    evidence: ["worker:consume.go:30-39"]
+workflow: Submit an invoice

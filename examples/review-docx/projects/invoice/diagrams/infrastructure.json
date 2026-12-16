@@ -1,0 +1,5 @@
+{
+  "source_sha256": "90b69ee2fc53c9be87888a3aba145ae2ecfa96099a41294bff12af586cfd8a3f",
+  "image_sha256": "480ea13bacc09b55bb2e613b32a4b658d0fa4637b191395183c3902768c1a859",
+  "caption": "The staging services use a managed queue and archive storage."
+}
