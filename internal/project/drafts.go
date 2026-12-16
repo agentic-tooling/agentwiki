@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 type draftArtifact struct{ name, data string }
@@ -58,6 +61,44 @@ func (w *Workspace) readDraftDiagram(id, draft, diagram string) (_ []draftArtifa
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
+	return readDiagramArtifacts(root, diagram)
+}
+
+func (w *Workspace) readDraftInfrastructure(id, draft string, bundle EvidenceBundle) (_ []draftArtifact, err error) {
+	root, err := w.openDraft(id, draft)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	var files []draftArtifact
+	input, err := readInfrastructure(root)
+	if err != nil {
+		return nil, err
+	}
+	if input != nil {
+		if err := validateInfrastructure(*input); err != nil {
+			return nil, err
+		}
+		if !infrastructureRevisionsMatch(*input, bundle.Snapshot) {
+			return nil, errors.New("carried infrastructure attestation does not match the selected snapshot revisions")
+		}
+		if err := validateInfrastructureCitations(*input, bundle); err != nil {
+			return nil, err
+		}
+		portable, err := yaml.Marshal(input)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, draftArtifact{infrastructureInput, string(portable)})
+	}
+	assets, err := readDiagramArtifacts(root, infrastructureSection)
+	if err != nil {
+		return nil, err
+	}
+	return append(files, assets...), nil
+}
+
+func readDiagramArtifacts(root *os.Root, diagram string) ([]draftArtifact, error) {
 	if err := checkDirectory(root, "diagrams"); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil

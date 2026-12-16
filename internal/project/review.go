@@ -170,13 +170,16 @@ func (w *Workspace) stageReview(id, previousDraft string, bundle EvidenceBundle,
 		{"generation.json", string(record) + "\n"},
 	}
 	if previousDraft != "" {
-		for _, diagram := range []string{dataFlowSection, "infrastructure"} {
-			assets, err := w.readDraftDiagram(id, previousDraft, diagram)
-			if err != nil {
-				return "", err
-			}
-			files = append(files, assets...)
+		dataFlow, err := w.readDraftDiagram(id, previousDraft, dataFlowSection)
+		if err != nil {
+			return "", err
 		}
+		infrastructure, err := w.readDraftInfrastructure(id, previousDraft, bundle)
+		if err != nil {
+			return "", err
+		}
+		files = append(files, dataFlow...)
+		files = append(files, infrastructure...)
 	}
 	draft, err := w.stageProjectDraft(id, files)
 	if err != nil {

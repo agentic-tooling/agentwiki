@@ -181,6 +181,10 @@ func validateSnapshot(id string, manifest Manifest, snapshot EvidenceSnapshot) e
 }
 
 func verifyReferences(bundle EvidenceBundle) (int, []VerificationIssue) {
+	return verifyReferenceUses(bundle, useReferences(bundle.Manifest, bundle.Review, reviewFile))
+}
+
+func verifyReferenceUses(bundle EvidenceBundle, references []referenceUse) (int, []VerificationIssue) {
 	files := make(map[string]map[string]FileEvidence)
 	for _, repo := range bundle.Snapshot.Repositories {
 		files[repo.ID] = make(map[string]FileEvidence)
@@ -194,7 +198,7 @@ func verifyReferences(bundle EvidenceBundle) (int, []VerificationIssue) {
 	}
 	valid := 0
 	var issues []VerificationIssue
-	for _, use := range useReferences(bundle.Manifest, bundle.Review, reviewFile) {
+	for _, use := range references {
 		ref, err := ParseReference(use.raw)
 		issue := VerificationIssue{Section: use.section, Repository: ref.Repository}
 		switch {
